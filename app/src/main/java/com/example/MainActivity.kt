@@ -68,6 +68,7 @@ import com.example.data.model.AiChatMode
 import com.example.data.model.AppDestination
 import com.example.data.model.StudySubject
 import com.example.data.remote.attemptAutoSignIn
+import com.example.data.remote.isFirebaseConfigured
 import com.example.data.remote.signOutGoogle
 import com.example.ui.components.NavigationDrawerContent
 import com.example.ui.screens.AuthScreen
@@ -117,10 +118,16 @@ private fun AppRoot() {
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
+    var currentUser by remember {
+        mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null)
+    }
     var guestOfflineMode by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            return@DisposableEffect onDispose {}
+        }
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
             if (auth.currentUser != null) {
@@ -132,8 +139,8 @@ private fun AppRoot() {
     }
 
     // Attempt silent auto sign-in once on startup (single GetGoogleIdOption per request)
-    LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null) {
+    LaunchedEffect(firebaseReady) {
+        if (firebaseReady && Firebase.auth.currentUser == null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -196,7 +203,9 @@ private fun AppRoot() {
         }
         else -> {
             AuthScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onAuthSuccess = {
+                    currentUser = if (firebaseReady) Firebase.auth.currentUser else null
+                },
                 onContinueOffline = { guestOfflineMode = true },
             )
         }
