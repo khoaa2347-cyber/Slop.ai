@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">Gia Sư AI</string>
+    <string name="auth_tagline">Trợ lý học tập trực tuyến với Google Search &amp; ngoại tuyến thông minh</string>
+    <string name="auth_sign_in_google">Tiếp tục với Google</string>
+    <string name="auth_continue_offline">Học ngoại tuyến ngay (không cần mạng)</string>
+    <string name="auth_sync_hint">Đăng nhập Google để đồng bộ lịch sử trò chuyện và sổ tay ghi chú trên đám mây.</string>
+    <string name="nav_new_chat">Cuộc trò chuyện mới</string>
+    <string name="nav_chat">Trò chuyện AI</string>
+    <string name="nav_knowledge">Kho kiến thức Offline</string>
+    <string name="nav_image_studio">Studio tạo ảnh AI</string>
+    <string name="nav_notes">Sổ tay ghi chú</string>
+    <string name="nav_settings">Cài đặt &amp; Chế độ mạng</string>
+    <string name="nav_sign_out">Đăng xuất</string>
+    <string name="nav_sign_in">Đăng nhập Google</string>
+    <string name="status_online">Trực tuyến</string>
+    <string name="status_offline">Ngoại tuyến</string>
+    <string name="chat_greeting">Hôm nay mình cùng học gì?</string>
+    <string name="chat_placeholder_online">Hỏi bất kỳ điều gì hoặc tra cứu Google...</string>
+    <string name="chat_placeholder_offline">Nhập phép toán, công thức hoặc gửi ảnh bài tập...</string>
+    <string name="action_send">Gửi tin nhắn</string>
+    <string name="action_stop">Dừng</string>
+    <string name="action_attach">Đính kèm tệp</string>
+    <string name="action_voice">Nhập bằng giọng nói</string>
+    <string name="action_copy">Sao chép</string>
+    <string name="action_speak">Đọc lời giải</string>
+    <string name="action_save_note">Lưu ghi chú</string>
+    <string name="cd_menu">Mở thanh điều hướng</string>
+    <string name="cd_new_chat">Tạo cuộc trò chuyện mới</string>
+    <string name="cd_app_logo">Biểu tượng Gia Sư AI</string>
+    <string name="cd_auth_hero">Minh họa học tập Gia Sư AI</string>
+    <string name="error_empty_response">Mô hình không trả về nội dung. Vui lòng thử lại.</string>
+    <string name="error_timeout">Quá thời gian phản hồi. Vui lòng thử lại hoặc chuyển sang chế độ Ngoại tuyến.</string>
+</resources>

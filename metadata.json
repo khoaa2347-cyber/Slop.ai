@@ -1,0 +1,6 @@
+{
+  "name": "Gia Sư AI",
+  "description": "Trợ lý học tập AI tích hợp Google Search thời gian thực và kho kiến thức Toán, Lý, Hóa, Sinh, mẹo vặt cùng giải bài tập qua ảnh ngoại tuyến.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

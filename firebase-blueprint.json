@@ -1,0 +1,135 @@
+{
+  "entities": {
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "Cuộc trò chuyện học tập của người dùng với Gia Sư AI.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID người dùng sở hữu cuộc trò chuyện."
+        },
+        "title": {
+          "type": "string",
+          "description": "Tiêu đề ngắn gọn của cuộc trò chuyện (1..120 ký tự)."
+        },
+        "mode": {
+          "type": "string",
+          "description": "Chế độ AI đang chọn của cuộc trò chuyện.",
+          "enum": ["SEARCH", "THINKING", "FAST", "OFFLINE"]
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Đoạn xem trước tin nhắn gần nhất (tối đa 240 ký tự)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm tạo (client ghi FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm cập nhật gần nhất (client ghi FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "title", "mode", "lastMessagePreview", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Một tin nhắn trong cuộc trò chuyện của người dùng.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID người dùng sở hữu (denormalized)."
+        },
+        "role": {
+          "type": "string",
+          "description": "Vai trò người gửi.",
+          "enum": ["user", "model"]
+        },
+        "text": {
+          "type": "string",
+          "description": "Nội dung tin nhắn (tối đa 32000 ký tự)."
+        },
+        "modeTag": {
+          "type": "string",
+          "description": "Nhãn chế độ xử lý của tin nhắn.",
+          "enum": ["SEARCH", "THINKING", "FAST", "OFFLINE", "MULTIMODAL", "USER"]
+        },
+        "citationTitles": {
+          "type": "array",
+          "description": "Danh sách tiêu đề nguồn Google Search (tối đa 10 mục)."
+        },
+        "citationUrls": {
+          "type": "array",
+          "description": "Danh sách URL nguồn Google Search (tối đa 10 mục)."
+        },
+        "attachmentLabel": {
+          "type": "string",
+          "description": "Nhãn tệp đính kèm tùy chọn (ảnh/video/âm thanh)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm gửi (client ghi FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "role", "text", "modeTag", "createdAt"]
+    },
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "Ghi chú tự học hoặc lời giải đã lưu của người dùng.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID người dùng sở hữu ghi chú."
+        },
+        "title": {
+          "type": "string",
+          "description": "Tiêu đề ghi chú (1..160 ký tự)."
+        },
+        "content": {
+          "type": "string",
+          "description": "Nội dung ghi chú (1..20000 ký tự)."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Môn học / chủ đề.",
+          "enum": ["TOAN", "LY", "HOA", "SINH", "MEO_VAT", "KHAC"]
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Đánh dấu ghim lên đầu."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm tạo (client ghi FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Thời điểm cập nhật (client ghi FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "title", "content", "subject", "pinned", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "Danh sách cuộc trò chuyện AI của từng người dùng."
+    },
+    "/users/{userId}/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Tin nhắn thuộc một cuộc trò chuyện của người dùng."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudyNote" },
+      "description": "Sổ tay ghi chú tự học của từng người dùng."
+    }
+  }
+}
