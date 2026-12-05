@@ -1,0 +1,84 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Gia Sư AI APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.3.1
+
+      - name: Prepare debug signing keystore
+        run: |
+          if [ -f debug.keystore ]; then
+            echo "Using existing debug.keystore"
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Decoding debug.keystore.base64"
+            base64 -d debug.keystore.base64 > debug.keystore
+          else
+            echo "Generating CI debug.keystore for GitHub Actions build"
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK for easy install
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/GiaSuAI-debug.apk
+          ls -lh app/build/outputs/apk/debug/GiaSuAI-debug.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GiaSuAI-debug-apk
+          path: app/build/outputs/apk/debug/GiaSuAI-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish to GitHub Release (direct APK download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: "Gia Sư AI (Latest APK)"
+          body: "Bản build tự động mới nhất từ GitHub Actions. Nhấn vào file **GiaSuAI-debug.apk** bên dưới để tải trực tiếp về điện thoại Android."
+          files: app/build/outputs/apk/debug/GiaSuAI-debug.apk
+          make_latest: true
+        continue-on-error: true
