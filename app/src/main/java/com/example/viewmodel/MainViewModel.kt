@@ -29,6 +29,7 @@ import com.example.data.model.UiChatSession
 import com.example.data.model.UiStudyNote
 import com.example.data.remote.FirestoreRepository
 import com.example.data.remote.GeminiAiRepository
+import com.example.data.remote.isFirebaseConfigured
 import com.example.offline.MathSolverEngine
 import com.example.offline.OfflineTutorEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -76,7 +77,8 @@ class MainViewModel(
     val ttsHelper: TtsHelper,
 ) : ViewModel() {
 
-    val isSignedIn: Boolean = !currentUserId.isNullOrBlank() && firestoreRepo != null
+    val isFirebaseReady: Boolean = isFirebaseConfigured(appContext)
+    val isSignedIn: Boolean = isFirebaseReady && !currentUserId.isNullOrBlank() && firestoreRepo != null
 
     private val _destination = MutableStateFlow(AppDestination.CHAT)
     val destination: StateFlow<AppDestination> = _destination.asStateFlow()
@@ -137,6 +139,7 @@ class MainViewModel(
         _selectedAiMode,
     ) { connected, prefs, mode ->
         when {
+            !isFirebaseReady -> true
             prefs.manualOfflineEnabled -> true
             mode == AiChatMode.OFFLINE -> true
             !connected && prefs.offlinePolicy == OfflineSwitchPolicy.AUTO -> true
@@ -145,7 +148,7 @@ class MainViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = !networkMonitor.isCurrentlyConnected(),
+        initialValue = !isFirebaseReady || !networkMonitor.isCurrentlyConnected(),
     )
 
     // --- Chats Stream (Firestore when signed in, Room when guest/offline) ---
@@ -334,6 +337,11 @@ class MainViewModel(
     }
 
     fun setAiMode(mode: AiChatMode) {
+        if (mode != AiChatMode.OFFLINE && !isFirebaseReady) {
+            _selectedAiMode.value = AiChatMode.OFFLINE
+            _snackbarMessage.value = "Chế độ ${mode.shortLabel} cần tệp google-services.json. Hãy xuất APK trực tiếp từ AI Studio hoặc thêm secret GOOGLE_SERVICES_JSON trên GitHub."
+            return
+        }
         _selectedAiMode.value = mode
         viewModelScope.launch {
             if (mode == AiChatMode.OFFLINE) {
@@ -347,6 +355,10 @@ class MainViewModel(
     fun toggleManualOffline() {
         viewModelScope.launch {
             val next = !isEffectiveOffline.value
+            if (!next && !isFirebaseReady) {
+                _snackbarMessage.value = "Bản APK này chưa kèm google-services.json nên chỉ hỗ trợ chế độ Ngoại tuyến. Hãy xuất APK trực tiếp từ AI Studio hoặc thêm secret GOOGLE_SERVICES_JSON trên GitHub."
+                return@launch
+            }
             if (!next && !isNetworkConnected.value) {
                 _snackbarMessage.value = "Thiết bị hiện không có internet."
                 return@launch
@@ -430,7 +442,7 @@ class MainViewModel(
         }
 
         _pendingAttachment.value = null
-        executeSend(prompt, attachment, forceOffline = useOffline || !connected)
+        executeSend(prompt, attachment, forceOffline = useOffline || !connected || !isFirebaseReady)
     }
 
     fun askFromKnowledge(entry: KnowledgeEntity) {
@@ -478,7 +490,12 @@ class MainViewModel(
                     _streamingState.value = StreamingState.Thinking(
                         if (attachment != null) "Đang quét ảnh OCR & xử lý cục bộ..." else "Đang xử lý dữ liệu ngoại tuyến..."
                     )
-                    val answer = offlineTutor.answerOffline(appContext, prompt, attachment)
+                    val answer = offlineTutor.answerOffline(
+                        context = appContext,
+                        userPrompt = prompt,
+                        attachment = attachment,
+                        history = existingHistory,
+                    )
                     persistMessage(
                         chatId = chatId,
                         role = "model",

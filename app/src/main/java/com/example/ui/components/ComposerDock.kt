@@ -20,8 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
@@ -38,16 +38,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.AiChatMode
 import com.example.data.model.AttachmentKind
 import com.example.data.model.PendingAttachment
+import com.example.ui.theme.FormulaMono
 import com.example.ui.theme.LocalStatusColors
 
 @Composable
@@ -69,6 +78,43 @@ fun ComposerDock(
 ) {
     val canSend = inputText.isNotBlank() || pendingAttachment != null
     val statusColors = LocalStatusColors.current
+    var showCasioKeypad by remember { mutableStateOf(false) }
+
+    // Keep cursor selection in sync with external inputText changes (e.g., voice input, clear on send)
+    var fieldValue by remember { mutableStateOf(TextFieldValue(inputText, TextRange(inputText.length))) }
+    if (fieldValue.text != inputText) {
+        fieldValue = TextFieldValue(
+            text = inputText,
+            selection = TextRange(inputText.length),
+        )
+    }
+
+    fun insertCasioKey(key: CasioKey) {
+        val text = fieldValue.text
+        val start = fieldValue.selection.min.coerceIn(0, text.length)
+        val end = fieldValue.selection.max.coerceIn(0, text.length)
+        val updated = text.substring(0, start) + key.insertText + text.substring(end)
+        val targetCursor = (start + key.insertText.length - key.cursorOffsetFromEnd)
+            .coerceIn(0, updated.length)
+        fieldValue = TextFieldValue(updated, TextRange(targetCursor))
+        onInputChange(updated)
+    }
+
+    fun backspaceAtCursor() {
+        val text = fieldValue.text
+        if (text.isEmpty()) return
+        val start = fieldValue.selection.min.coerceIn(0, text.length)
+        val end = fieldValue.selection.max.coerceIn(0, text.length)
+        val (updated, newCursor) = if (start != end) {
+            (text.substring(0, start) + text.substring(end)) to start
+        } else if (start > 0) {
+            (text.substring(0, start - 1) + text.substring(end)) to (start - 1)
+        } else {
+            return
+        }
+        fieldValue = TextFieldValue(updated, TextRange(newCursor))
+        onInputChange(updated)
+    }
 
     Column(
         modifier = modifier
@@ -77,6 +123,15 @@ fun ComposerDock(
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
+        AnimatedVisibility(visible = showCasioKeypad) {
+            CasioSymbolKeypad(
+                currentInput = inputText,
+                onInsertKey = ::insertCasioKey,
+                onBackspace = ::backspaceAtCursor,
+                onClose = { showCasioKeypad = false },
+            )
+        }
+
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -161,8 +216,13 @@ fun ComposerDock(
                         )
                     }
                     BasicTextField(
-                        value = inputText,
-                        onValueChange = onInputChange,
+                        value = fieldValue,
+                        onValueChange = { next ->
+                            fieldValue = next
+                            if (next.text != inputText) {
+                                onInputChange(next.text)
+                            }
+                        },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
@@ -182,7 +242,7 @@ fun ComposerDock(
                     IconButton(
                         onClick = onOpenAttachMenu,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .testTag("attach_button"),
                     ) {
                         Icon(
@@ -192,10 +252,37 @@ fun ComposerDock(
                         )
                     }
 
+                    // Casio fx math symbol keypad toggle
+                    Surface(
+                        onClick = { showCasioKeypad = !showCasioKeypad },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (showCasioKeypad) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (showCasioKeypad) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .size(width = 36.dp, height = 30.dp)
+                            .testTag("casio_keypad_toggle"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "fx",
+                                fontFamily = FormulaMono,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (showCasioKeypad) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalScroll(rememberScrollState())
+                            .padding(end = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

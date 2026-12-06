@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +51,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.remote.isFirebaseConfigured
 import com.example.data.remote.onGoogleSignInClicked
+import com.example.ui.components.FirebaseSetupGuideSheet
 
 @Composable
 fun AuthScreen(
@@ -60,9 +63,18 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showFirebaseGuide by remember { mutableStateOf(false) }
+
+    if (showFirebaseGuide) {
+        FirebaseSetupGuideSheet(
+            isFirebaseReady = firebaseReady,
+            onDismiss = { showFirebaseGuide = false },
+        )
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -175,12 +187,51 @@ fun AuthScreen(
                             .fillMaxWidth()
                             .padding(bottom = 14.dp),
                     ) {
-                        Text(
-                            text = errorMessage!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp),
-                        )
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = errorMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            if (!firebaseReady) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                TextButton(
+                                    onClick = { showFirebaseGuide = true },
+                                    modifier = Modifier.align(Alignment.End),
+                                ) {
+                                    Text("Xem hướng dẫn bật Online")
+                                }
+                            }
+                        }
+                    }
+                } else if (!firebaseReady) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Bản APK từ GitHub chưa kèm google-services.json — dùng mượt chế độ Ngoại tuyến ngay!",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = { showFirebaseGuide = true },
+                                modifier = Modifier.testTag("open_firebase_guide_button"),
+                            ) {
+                                Text("Hướng dẫn")
+                            }
+                        }
                     }
                 }
 

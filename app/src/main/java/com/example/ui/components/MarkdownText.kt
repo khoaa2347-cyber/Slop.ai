@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +39,7 @@ import com.example.ui.theme.FormulaMono
 
 private sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
+    data class MathBlock(val expression: String) : MdBlock
     data class CodeBlock(val language: String, val code: String) : MdBlock
     data class Bullet(val marker: String, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
@@ -52,6 +54,56 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
         val trimmed = line.trim()
         when {
             trimmed.isEmpty() -> i++
+            // Display LaTeX block: $$ ... $$ (single-line or multi-line)
+            trimmed.startsWith("$$") -> {
+                if (trimmed.length > 4 && trimmed.endsWith("$$")) {
+                    blocks.add(MdBlock.MathBlock(trimmed.substring(2, trimmed.length - 2).trim()))
+                    i++
+                } else {
+                    val sb = StringBuilder()
+                    val firstBody = trimmed.removePrefix("$$").trim()
+                    if (firstBody.isNotEmpty()) sb.append(firstBody)
+                    i++
+                    while (i < lines.size && !lines[i].trim().endsWith("$$")) {
+                        if (sb.isNotEmpty()) sb.append('\n')
+                        sb.append(lines[i].trim())
+                        i++
+                    }
+                    if (i < lines.size) {
+                        val lastBody = lines[i].trim().removeSuffix("$$").trim()
+                        if (lastBody.isNotEmpty()) {
+                            if (sb.isNotEmpty()) sb.append('\n')
+                            sb.append(lastBody)
+                        }
+                        i++
+                    }
+                    blocks.add(MdBlock.MathBlock(sb.toString().trim()))
+                }
+            }
+            // Display LaTeX \[ ... \]
+            trimmed.startsWith("\\[") -> {
+                if (trimmed.endsWith("\\]") && trimmed.length > 4) {
+                    blocks.add(MdBlock.MathBlock(trimmed.substring(2, trimmed.length - 2).trim()))
+                    i++
+                } else {
+                    val sb = StringBuilder(trimmed.removePrefix("\\[").trim())
+                    i++
+                    while (i < lines.size && !lines[i].trim().endsWith("\\]")) {
+                        if (sb.isNotEmpty()) sb.append('\n')
+                        sb.append(lines[i].trim())
+                        i++
+                    }
+                    if (i < lines.size) {
+                        val lastBody = lines[i].trim().removeSuffix("\\]").trim()
+                        if (lastBody.isNotEmpty()) {
+                            if (sb.isNotEmpty()) sb.append('\n')
+                            sb.append(lastBody)
+                        }
+                        i++
+                    }
+                    blocks.add(MdBlock.MathBlock(sb.toString().trim()))
+                }
+            }
             trimmed.startsWith("```") -> {
                 val lang = trimmed.removePrefix("```").trim()
                 val sb = StringBuilder()
@@ -62,7 +114,12 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
                     i++
                 }
                 if (i < lines.size) i++ // consume closing ```
-                blocks.add(MdBlock.CodeBlock(lang, sb.toString().trimEnd()))
+                val body = sb.toString().trimEnd()
+                if (CasioMathParser.looksLikeMathBlock(lang, body)) {
+                    blocks.add(MdBlock.MathBlock(body))
+                } else {
+                    blocks.add(MdBlock.CodeBlock(lang, body))
+                }
             }
             trimmed.startsWith("### ") -> {
                 blocks.add(MdBlock.Heading(3, trimmed.removePrefix("### ").trim()))
@@ -92,7 +149,8 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
                 i++
                 while (i < lines.size) {
                     val next = lines[i].trim()
-                    if (next.isEmpty() || next.startsWith("```") || next.startsWith("#") ||
+                    if (next.isEmpty() || next.startsWith("```") || next.startsWith("$$") ||
+                        next.startsWith("\\[") || next.startsWith("#") ||
                         next.startsWith("- ") || next.startsWith("• ") || next.startsWith("* ") ||
                         Regex("^\\d+\\.\\s+.*").matches(next)
                     ) break
@@ -114,11 +172,12 @@ private fun parseInlineMarkdown(
     var i = 0
     while (i < text.length) {
         when {
+            // Bold **...**
             text.startsWith("**", i) -> {
                 val end = text.indexOf("**", i + 2)
                 if (end > i + 2) {
                     pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold))
-                    append(text.substring(i + 2, end))
+                    append(CasioMathParser.formatInlinePretty(text.substring(i + 2, end)))
                     pop()
                     i = end + 2
                 } else {
@@ -126,9 +185,56 @@ private fun parseInlineMarkdown(
                     i += 2
                 }
             }
+            // Inline LaTeX $...$
+            text[i] == '$' && (i + 1 < text.length && text[i + 1] != '$') -> {
+                val end = text.indexOf('$', i + 1)
+                if (end > i + 1 && !text.substring(i + 1, end).contains('\n')) {
+                    val pretty = CasioMathParser.formatInlinePretty(text.substring(i + 1, end))
+                    pushStyle(
+                        SpanStyle(
+                            fontFamily = FormulaMono,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            background = codeBg,
+                            color = codeFg,
+                        )
+                    )
+                    append(" $pretty ")
+                    pop()
+                    i = end + 1
+                } else {
+                    append('$')
+                    i++
+                }
+            }
+            // Inline LaTeX \(...\)
+            text.startsWith("\\(", i) -> {
+                val end = text.indexOf("\\)", i + 2)
+                if (end > i + 2) {
+                    val pretty = CasioMathParser.formatInlinePretty(text.substring(i + 2, end))
+                    pushStyle(
+                        SpanStyle(
+                            fontFamily = FormulaMono,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            background = codeBg,
+                            color = codeFg,
+                        )
+                    )
+                    append(" $pretty ")
+                    pop()
+                    i = end + 2
+                } else {
+                    append("\\(")
+                    i += 2
+                }
+            }
+            // Inline code/formula `...`
             text[i] == '`' -> {
                 val end = text.indexOf('`', i + 1)
                 if (end > i + 1) {
+                    val rawInner = text.substring(i + 1, end)
+                    val displayInner = CasioMathParser.formatInlinePretty(rawInner)
                     pushStyle(
                         SpanStyle(
                             fontFamily = FormulaMono,
@@ -137,7 +243,7 @@ private fun parseInlineMarkdown(
                             color = codeFg,
                         )
                     )
-                    append(" ${text.substring(i + 1, end)} ")
+                    append(" $displayInner ")
                     pop()
                     i = end + 1
                 } else {
@@ -145,6 +251,20 @@ private fun parseInlineMarkdown(
                     i++
                 }
             }
+            // Italic *...* (single asterisk)
+            text[i] == '*' && (i + 1 < text.length && text[i + 1] != ' ' && text[i + 1] != '*') -> {
+                val end = text.indexOf('*', i + 1)
+                if (end > i + 1 && text[end - 1] != ' ') {
+                    pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                    append(text.substring(i + 1, end))
+                    pop()
+                    i = end + 1
+                } else {
+                    append('×')
+                    i++
+                }
+            }
+            // Italic _..._
             text[i] == '_' && (i == 0 || !text[i - 1].isLetterOrDigit()) -> {
                 val end = text.indexOf('_', i + 1)
                 if (end > i + 1) {
@@ -221,6 +341,62 @@ fun MarkdownText(
                             )
                         }
                     }
+                    is MdBlock.MathBlock -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Calculate,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "Công thức · Casio Display",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { clipboard.setText(AnnotatedString(block.expression)) },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ContentCopy,
+                                            contentDescription = "Sao chép công thức",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
+                                CasioMathBlock(
+                                    expression = block.expression,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    baseFontSize = 16.sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
+                                )
+                            }
+                        }
+                    }
                     is MdBlock.CodeBlock -> {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -237,7 +413,11 @@ fun MarkdownText(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = block.language.ifBlank { "Công thức / Kết quả" },
+                                        text = when (block.language.lowercase()) {
+                                            "text", "txt", "ocr" -> "Văn bản"
+                                            "" -> "Nội dung"
+                                            else -> block.language
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -247,7 +427,7 @@ fun MarkdownText(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.ContentCopy,
-                                            contentDescription = "Sao chép công thức",
+                                            contentDescription = "Sao chép nội dung",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(15.dp),
                                         )

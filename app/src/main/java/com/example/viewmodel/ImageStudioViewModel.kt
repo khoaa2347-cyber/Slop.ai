@@ -58,6 +58,12 @@ class ImageStudioViewModel(
     fun generate(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         if (prompt.isBlank()) return
+        if (!com.example.data.remote.isFirebaseConfigured(appContext)) {
+            _uiState.value = ImageGenUiState.Error(
+                "Bản APK này chưa có tệp google-services.json nên chưa thể tạo ảnh AI trực tuyến. Hãy xuất APK trực tiếp từ AI Studio hoặc thêm secret GOOGLE_SERVICES_JSON trên GitHub."
+            )
+            return
+        }
         viewModelScope.launch {
             _uiState.value = ImageGenUiState.Loading
             try {

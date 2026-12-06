@@ -20,13 +20,22 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.UserPreferences
 import com.example.data.model.AppThemeMode
 import com.example.data.model.OfflineSwitchPolicy
+import com.example.data.remote.isFirebaseConfigured
+import com.example.ui.components.FirebaseSetupGuideSheet
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,6 +48,17 @@ fun SettingsSheet(
     onToggleManualOffline: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val firebaseReady = remember(context) { isFirebaseConfigured(context) }
+    var showFirebaseGuide by remember { mutableStateOf(false) }
+
+    if (showFirebaseGuide) {
+        FirebaseSetupGuideSheet(
+            isFirebaseReady = firebaseReady,
+            onDismiss = { showFirebaseGuide = false },
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -155,6 +175,44 @@ fun SettingsSheet(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // Firebase / Online AI configuration status & guide
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (firebaseReady) "Firebase: Đã cấu hình" else "Firebase: Chưa kèm google-services.json",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (firebaseReady)
+                                "Sẵn sàng đăng nhập Google & Gemini Search trực tuyến."
+                            else
+                                "Chỉ đang bật chế độ Ngoại tuyến. Xem cách kích hoạt Online.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { showFirebaseGuide = true },
+                        modifier = Modifier.testTag("settings_firebase_guide_button"),
+                    ) {
+                        Text("Hướng dẫn")
                     }
                 }
             }
