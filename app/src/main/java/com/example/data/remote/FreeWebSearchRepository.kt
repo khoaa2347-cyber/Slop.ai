@@ -1,9 +1,11 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.core.TextNormalizer
 import com.example.data.model.Citation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,9 +20,10 @@ data class FreeWebSearchResult(
  * Zero-key, zero-setup live Wi-Fi knowledge search backed by the official public
  * Wikipedia REST & Action API (Vietnamese first, English fallback).
  *
- * Used automatically when an APK built on GitHub Actions does not include
- * `app/google-services.json`, so users can search online over Wi-Fi immediately
- * without configuring secrets or signing in.
+ * Lookup priority for pinpoint accuracy:
+ * 1. Direct exact page summary (following redirects, e.g. "ma túy" -> "Ma túy")
+ * 2. OpenSearch title suggestion (handles spelling/diacritic variants like "ma tuý" vs "ma túy")
+ * 3. Full-text search reranked by normalized title closeness (prevents unrelated long titles)
  */
 class FreeWebSearchRepository {
 
@@ -30,154 +33,236 @@ class FreeWebSearchRepository {
         private const val CONNECT_TIMEOUT_MS = 8_000
         private const val READ_TIMEOUT_MS = 10_000
 
-        private val leadingNoise = listOf(
-            "cho minh hoi", "cho toi hoi", "cho em hoi", "cho hoi",
-            "hay giai thich", "giai thich ve", "giai thich cho minh", "giai thich",
-            "tim hieu ve", "tra cuu ve", "tra cuu", "tim kiem", "search",
+        // Normalized (accent-free) leading/trailing Vietnamese & English question wrappers
+        private val leadingPhrases: List<List<String>> = listOf(
+            "cho minh hoi ve", "cho minh hoi", "cho toi hoi ve", "cho toi hoi",
+            "cho em hoi ve", "cho em hoi", "cho hoi ve", "cho hoi",
+            "hay giai thich ve", "hay giai thich", "giai thich cho minh ve",
+            "giai thich cho minh", "giai thich ve", "giai thich ngan gon ve",
+            "giai thich ngan gon", "giai thich",
+            "tim hieu ve", "tra cuu ve", "tra cuu", "tim kiem ve", "tim kiem", "search",
             "tom tat ve", "tom tat", "gioi thieu ve", "gioi thieu",
-            "ban biet gi ve", "noi ve", "ke ve", "dinh nghia", "khai niem",
-            "what is", "who is", "tell me about", "explain",
-        )
+            "ban biet gi ve", "noi ro ve", "noi ve", "ke ve", "dinh nghia ve", "dinh nghia",
+            "khai niem ve", "khai niem", "thong tin ve", "hoi ve",
+            "what is a", "what is the", "what is", "what are", "who is", "who was",
+            "tell me about", "define", "explain",
+        ).map { it.split(' ') }
 
-        private val trailingNoise = listOf(
-            "la gi", "la ai", "la nhu the nao", "nhu the nao", "the nao",
-            "o dau", "khi nao", "nam nao", "bao nhieu", "tai sao", "vi sao",
-            "co nghia la gi", "nghia la gi", "la sao", "vay ban", "nhi", "nhe", "nha", "a",
-        )
+        private val trailingPhrases: List<List<String>> = listOf(
+            "la cai gi vay ban", "la cai gi vay", "la cai gi the", "la cai gi",
+            "la gi vay ban", "la gi vay", "la gi the", "la gi nhi", "la gi a", "la gi",
+            "la ai vay ban", "la ai vay", "la ai the", "la ai nhi", "la ai a", "la ai",
+            "la nhu the nao", "nhu the nao", "la sao vay", "la sao", "the nao",
+            "co nghia la gi", "nghia la gi", "co tac dung gi", "dung de lam gi",
+            "o dau vay", "o dau", "khi nao", "nam nao", "bao nhieu",
+            "vay ban", "vay a", "nhi", "nhe", "nha", "voi", "a",
+        ).map { it.split(' ') }
     }
+
+    private data class WikiSummary(
+        val title: String,
+        val extract: String,
+        val pageUrl: String,
+        val isDisambiguation: Boolean,
+    )
 
     suspend fun searchLive(rawQuery: String): FreeWebSearchResult? = withContext(Dispatchers.IO) {
-        val cleaned = cleanSearchQuery(rawQuery)
-        if (cleaned.length < 2) return@withContext null
+        val coreTopic = extractCoreTopic(rawQuery)
+        if (coreTopic.length < 2) return@withContext null
 
-        // 1. Try Vietnamese Wikipedia first
-        val viResult = queryWikipedia(lang = "vi", query = cleaned, originalPrompt = rawQuery)
-        if (viResult != null) return@withContext viResult
+        // 1. Vietnamese Wikipedia first
+        queryWikipedia(lang = "vi", topic = coreTopic)?.let { return@withContext it }
 
-        // 2. Fallback to English Wikipedia for English/international terms
-        queryWikipedia(lang = "en", query = cleaned, originalPrompt = rawQuery)
+        // 2. English Wikipedia fallback for international/English terms
+        queryWikipedia(lang = "en", topic = coreTopic)
     }
 
-    private fun cleanSearchQuery(raw: String): String {
-        var s = raw.trim()
-            .replace(Regex("[?!。？！]+$"), "")
+    /**
+     * Strips Vietnamese/English question wrappers ("cho mình hỏi ... là gì?") accent-insensitively
+     * while preserving the exact original Vietnamese diacritics of the core topic.
+     */
+    private fun extractCoreTopic(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("[?!。？！.,;:]+$"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        val lower = s.lowercase()
-        for (prefix in leadingNoise) {
-            if (lower.startsWith("$prefix ")) {
-                s = s.substring(prefix.length).trim()
-                break
+        if (cleaned.isEmpty()) return ""
+
+        var tokens = cleaned.split(' ').filter { it.isNotBlank() }
+        var changed = true
+        while (changed && tokens.size > 1) {
+            changed = false
+            val normTokens = tokens.map { TextNormalizer.normalize(it.trim('"', '\'', '“', '”', '(', ')')) }
+
+            for (phrase in leadingPhrases) {
+                if (tokens.size > phrase.size && normTokens.subList(0, phrase.size) == phrase) {
+                    tokens = tokens.drop(phrase.size)
+                    changed = true
+                    break
+                }
+            }
+            if (changed) continue
+
+            for (phrase in trailingPhrases) {
+                if (tokens.size > phrase.size &&
+                    normTokens.subList(tokens.size - phrase.size, tokens.size) == phrase
+                ) {
+                    tokens = tokens.dropLast(phrase.size)
+                    changed = true
+                    break
+                }
             }
         }
-        val lowerAfter = s.lowercase()
-        for (suffix in trailingNoise) {
-            if (lowerAfter.endsWith(" $suffix") && s.length > suffix.length + 2) {
-                s = s.substring(0, s.length - suffix.length).trim()
-                break
-            }
-        }
-        return s.trim('"', '\'', '“', '”', ':', '-', ' ')
+        return tokens.joinToString(" ").trim('"', '\'', '“', '”', ':', '-', ' ')
     }
 
-    private fun queryWikipedia(
-        lang: String,
-        query: String,
-        originalPrompt: String,
-    ): FreeWebSearchResult? {
+    private fun queryWikipedia(lang: String, topic: String): FreeWebSearchResult? {
         return try {
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val searchUrl = "https://$lang.wikipedia.org/w/api.php" +
-                "?action=query&list=search&srsearch=$encoded&srlimit=3&utf8=1&format=json"
-            val searchJson = httpGet(searchUrl) ?: return null
-            val searchArr = JSONObject(searchJson)
-                .optJSONObject("query")
-                ?.optJSONArray("search")
-                ?: return null
-            if (searchArr.length() == 0) return null
+            val normTopic = TextNormalizer.normalize(topic)
 
-            val topTitle = searchArr.getJSONObject(0).optString("title").trim()
-            if (topTitle.isBlank()) return null
+            // Step 1: Direct exact article lookup (follows redirects automatically)
+            val directTitle = topic.replaceFirstChar { it.uppercaseChar() }
+            fetchSummary(lang, directTitle)?.takeIf { !it.isDisambiguation && it.extract.isNotBlank() }?.let {
+                return formatConciseResult(lang, it)
+            }
 
-            val relatedTitles = mutableListOf<String>()
-            val citations = mutableListOf<Citation>()
-
-            val titleEncoded = URLEncoder.encode(topTitle.replace(' ', '_'), "UTF-8")
-            val summaryUrl = "https://$lang.wikipedia.org/api/rest_v1/page/summary/$titleEncoded"
-            val summaryRaw = httpGet(summaryUrl)
-            val summaryObj = summaryRaw?.let { runCatching { JSONObject(it) }.getOrNull() }
-
-            val extract = summaryObj?.optString("extract").orEmpty().trim()
-            val description = summaryObj?.optString("description").orEmpty().trim()
-            val pageUrl = summaryObj
-                ?.optJSONObject("content_urls")
-                ?.optJSONObject("desktop")
-                ?.optString("page")
-                ?.takeIf { it.isNotBlank() }
-                ?: "https://$lang.wikipedia.org/wiki/$titleEncoded"
-
-            citations.add(Citation(title = "$topTitle — Wikipedia (${lang.uppercase()})", url = pageUrl))
-
-            for (i in 1 until searchArr.length()) {
-                val itemTitle = searchArr.getJSONObject(i).optString("title").trim()
-                if (itemTitle.isNotBlank()) {
-                    relatedTitles.add(itemTitle)
-                    val enc = URLEncoder.encode(itemTitle.replace(' ', '_'), "UTF-8")
-                    citations.add(
-                        Citation(
-                            title = "$itemTitle — Wikipedia",
-                            url = "https://$lang.wikipedia.org/wiki/$enc",
-                        )
-                    )
+            // Step 2: OpenSearch prefix/accent variant match (e.g., "ma tuý" -> "Ma túy")
+            val openCandidates = fetchOpenSearchTitles(lang, topic)
+            val bestOpen = pickBestTitle(openCandidates, normTopic)
+            if (bestOpen != null) {
+                fetchSummary(lang, bestOpen)?.takeIf { !it.isDisambiguation && it.extract.isNotBlank() }?.let {
+                    return formatConciseResult(lang, it)
                 }
             }
 
-            if (extract.isBlank()) {
-                val snippet = stripHtml(searchArr.getJSONObject(0).optString("snippet"))
-                if (snippet.isBlank()) return null
-                val md = buildString {
-                    appendLine("Mình vừa tra cứu trực tuyến qua Wi-Fi cho câu hỏi **\"$originalPrompt\"**:")
-                    appendLine()
-                    appendLine("### $topTitle")
-                    appendLine(snippet)
-                    if (relatedTitles.isNotEmpty()) {
-                        appendLine()
-                        appendLine("**Chủ đề liên quan:** ${relatedTitles.joinToString(" · ") { "_${it}_" }}")
-                    }
-                    appendLine()
-                    appendLine("_Bạn có thể bấm vào thẻ nguồn bên dưới để đọc đầy đủ bài viết nhé!_")
-                }.trim()
-                return FreeWebSearchResult(markdown = md, citations = citations)
+            // Step 3: Full-text search reranked strictly by title relevance
+            val searchCandidates = fetchFullTextTitles(lang, topic)
+            val bestSearch = pickBestTitle(searchCandidates, normTopic) ?: searchCandidates.firstOrNull()
+            if (bestSearch != null) {
+                // Reject completely unrelated hits when no meaningful topic token appears in the title
+                val topicTokens = TextNormalizer.tokenizeMeaningful(topic)
+                val normBest = TextNormalizer.normalize(bestSearch)
+                val hasOverlap = topicTokens.isEmpty() || topicTokens.any { it in normBest }
+                if (!hasOverlap && searchCandidates.none { c -> topicTokens.any { it in TextNormalizer.normalize(c) } }) {
+                    return null
+                }
+                fetchSummary(lang, bestSearch)?.takeIf { it.extract.isNotBlank() }?.let {
+                    return formatConciseResult(lang, it)
+                }
             }
 
-            val md = buildString {
-                appendLine(
-                    if (lang == "vi")
-                        "Mình vừa tra cứu trực tuyến qua Wi-Fi và tìm thấy thông tin về **$topTitle**:"
-                    else
-                        "Mình tìm thấy bài viết quốc tế (Wikipedia EN) về **$topTitle**:"
-                )
-                appendLine()
-                appendLine("### $topTitle")
-                if (description.isNotBlank()) {
-                    appendLine("_${description.replaceFirstChar { it.uppercase() }}_")
-                    appendLine()
-                }
-                appendLine(extract)
-                if (relatedTitles.isNotEmpty()) {
-                    appendLine()
-                    appendLine("**Chủ đề liên quan bạn có thể hỏi thêm:**")
-                    relatedTitles.forEach { t -> appendLine("- **$t**") }
-                }
-                appendLine()
-                appendLine("_Nguồn: tra cứu trực tuyến miễn phí qua Wikipedia (không cần đăng nhập). Bấm thẻ liên kết bên dưới để xem chi tiết._")
-            }.trim()
-
-            FreeWebSearchResult(markdown = md, citations = citations)
+            null
         } catch (e: Exception) {
             Log.w(TAG, "Wikipedia ($lang) lookup failed: ${e.message}")
             null
         }
+    }
+
+    private fun pickBestTitle(candidates: List<String>, normTopic: String): String? {
+        if (candidates.isEmpty()) return null
+        val topicWords = TextNormalizer.wordSet(normTopic)
+        return candidates
+            .map { title ->
+                val normTitle = TextNormalizer.normalize(title)
+                val titleWords = TextNormalizer.wordSet(normTitle)
+                var score = 0
+                when {
+                    normTitle == normTopic -> score += 100
+                    normTitle.startsWith("$normTopic (") -> score += 85
+                    normTitle.startsWith(normTopic) -> score += 60
+                    normTitle.contains(normTopic) -> score += 40
+                }
+                val matchedWords = topicWords.count { it in titleWords }
+                score += matchedWords * 12
+                // Prefer concise, exact concept articles over long event/news titles
+                score -= (normTitle.length - normTopic.length).coerceAtLeast(0)
+                // Slight penalty for disambiguation titles
+                if (normTitle.contains("dinh huong") || normTitle.contains("disambiguation")) score -= 50
+                title to score
+            }
+            .filter { it.second > 0 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    private fun fetchOpenSearchTitles(lang: String, topic: String): List<String> {
+        val encoded = URLEncoder.encode(topic, "UTF-8")
+        val url = "https://$lang.wikipedia.org/w/api.php" +
+            "?action=opensearch&search=$encoded&limit=5&namespace=0&format=json"
+        val raw = httpGet(url) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        if (arr.length() < 2) return emptyList()
+        val titles = arr.optJSONArray(1) ?: return emptyList()
+        return List(titles.length()) { titles.optString(it).trim() }.filter { it.isNotBlank() }
+    }
+
+    private fun fetchFullTextTitles(lang: String, topic: String): List<String> {
+        val encoded = URLEncoder.encode(topic, "UTF-8")
+        val url = "https://$lang.wikipedia.org/w/api.php" +
+            "?action=query&list=search&srsearch=$encoded&srlimit=6&utf8=1&format=json"
+        val raw = httpGet(url) ?: return emptyList()
+        val searchArr = runCatching { JSONObject(raw) }.getOrNull()
+            ?.optJSONObject("query")
+            ?.optJSONArray("search")
+            ?: return emptyList()
+        return List(searchArr.length()) {
+            searchArr.optJSONObject(it)?.optString("title").orEmpty().trim()
+        }.filter { it.isNotBlank() }
+    }
+
+    private fun fetchSummary(lang: String, title: String): WikiSummary? {
+        val titleEncoded = URLEncoder.encode(title.replace(' ', '_'), "UTF-8")
+        val url = "https://$lang.wikipedia.org/api/rest_v1/page/summary/$titleEncoded"
+        val raw = httpGet(url) ?: return null
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val type = obj.optString("type")
+        val resolvedTitle = obj.optString("title").ifBlank { title }.trim()
+        val extract = obj.optString("extract").trim()
+        val pageUrl = obj
+            .optJSONObject("content_urls")
+            ?.optJSONObject("desktop")
+            ?.optString("page")
+            ?.takeIf { it.isNotBlank() }
+            ?: "https://$lang.wikipedia.org/wiki/$titleEncoded"
+        return WikiSummary(
+            title = resolvedTitle,
+            extract = extract,
+            pageUrl = pageUrl,
+            isDisambiguation = type == "disambiguation",
+        )
+    }
+
+    private fun formatConciseResult(lang: String, summary: WikiSummary): FreeWebSearchResult {
+        val concise = trimToConciseSentences(summary.extract, maxSentences = 3, maxChars = 420)
+        val md = buildString {
+            appendLine("### ${summary.title}")
+            append(concise)
+        }.trim()
+        val citation = Citation(
+            title = "${summary.title} — Wikipedia (${lang.uppercase()})",
+            url = summary.pageUrl,
+        )
+        return FreeWebSearchResult(markdown = md, citations = listOf(citation))
+    }
+
+    /**
+     * Keeps the answer short, crisp, and direct (2–3 complete sentences max).
+     */
+    private fun trimToConciseSentences(text: String, maxSentences: Int, maxChars: Int): String {
+        val singlePara = text.replace(Regex("\\s+"), " ").trim()
+        if (singlePara.length <= maxChars) return singlePara
+
+        val sentences = singlePara.split(Regex("(?<=[.!?])\\s+"))
+        val sb = StringBuilder()
+        var count = 0
+        for (sentence in sentences) {
+            if (count >= maxSentences) break
+            if (sb.isNotEmpty() && sb.length + sentence.length + 1 > maxChars) break
+            if (sb.isNotEmpty()) sb.append(' ')
+            sb.append(sentence)
+            count++
+        }
+        return if (sb.isNotEmpty()) sb.toString() else singlePara.take(maxChars).trimEnd() + "…"
     }
 
     private fun httpGet(urlString: String): String? {
@@ -198,14 +283,4 @@ class FreeWebSearchRepository {
             conn.disconnect()
         }
     }
-
-    private fun stripHtml(html: String): String =
-        html.replace(Regex("<[^>]+>"), "")
-            .replace("&quot;", "\"")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&#39;", "'")
-            .replace(Regex("\\s+"), " ")
-            .trim()
 }
