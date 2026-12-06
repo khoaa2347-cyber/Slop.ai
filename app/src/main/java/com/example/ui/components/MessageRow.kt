@@ -205,9 +205,14 @@ fun AssistantMessageBlock(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.clickable {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cite.url)))
+                            val uri = Uri.parse(cite.url)
+                            val chromeIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                                setPackage("com.android.chrome")
                             }
+                            runCatching { context.startActivity(chromeIntent) }
+                                .onFailure {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                                }
                         },
                     ) {
                         Row(

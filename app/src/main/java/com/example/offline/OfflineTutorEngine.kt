@@ -415,6 +415,18 @@ class OfflineTutorEngine(
 
         val words = clean.split(' ')
 
+        // Generative AI capabilities (coding, essay writing, poetry, translation, model check)
+        if (clean.contains("viet code") || clean.contains("lap trinh") ||
+            clean.contains("viet bai van") || clean.contains("lam tho") ||
+            clean.contains("dich sang") || clean.contains("hydrogen")
+        ) {
+            return buildString {
+                appendLine("**Có nhé!** Khi chạy với **Gemini 4 Hydrogen** (`gemini-4-hydrogen`), mình viết code, sửa lỗi, dịch thuật, viết văn và tra Google Search đầy đủ.")
+                appendLine()
+                appendLine("Hiện bản APK bạn đang mở chưa có tệp `google-services.json` nên đang chạy chế độ **cục bộ + Wikipedia Wi-Fi** (giải toán Casio, OCR ảnh & tra cứu định nghĩa). Để bật **Gemini 4 Hydrogen**, hãy tải APK trực tiếp từ **AI Studio** hoặc bấm **Cài đặt → Hướng dẫn**; ngoài ra bạn có thể bấm nút **Tìm Google trên Chrome** ngay bên dưới!")
+            }.trim()
+        }
+
         // Greetings & attention checks ("alo", "ali", "hi", "hello", "chao", "ê", "ơi"...)
         val greetingWords = setOf(
             "chao", "hi", "hello", "helo", "hey", "alo", "ali", "alllo", "yo",

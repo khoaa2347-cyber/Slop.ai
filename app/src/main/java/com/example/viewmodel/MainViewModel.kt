@@ -107,6 +107,8 @@ class MainViewModel(
     private val _dataErrorMessage = MutableStateFlow<String?>(null)
     val dataErrorMessage: StateFlow<String?> = _dataErrorMessage.asStateFlow()
 
+    private val _localCitations = MutableStateFlow<Map<String, List<com.example.data.model.Citation>>>(emptyMap())
+
     private val _showOfflineConfirmDialog = MutableStateFlow(false)
     val showOfflineConfirmDialog: StateFlow<Boolean> = _showOfflineConfirmDialog.asStateFlow()
 
@@ -201,13 +203,14 @@ class MainViewModel(
                         emit(emptyList())
                     }
             } else {
-                localDao.observeMessages(chatId).map { list ->
+                combine(localDao.observeMessages(chatId), _localCitations) { list, citeMap ->
                     list.map {
                         UiChatMessage(
                             id = it.id,
                             role = it.role,
                             text = it.text,
                             modeTag = MessageModeTag.fromRaw(it.modeTag),
+                            citations = citeMap[it.id].orEmpty(),
                             attachmentLabel = it.attachmentLabel,
                             createdAtMillis = it.createdAtMillis,
                         )
@@ -524,11 +527,13 @@ class MainViewModel(
                     } else {
                         val strongLocal = offlineTutor.tryStrongLocalAnswer(prompt, existingHistory)
                         if (strongLocal != null) {
+                            val showChromeChip = freeWebSearch.isConversationalOrCommand(prompt) && prompt.length > 5
                             persistMessage(
                                 chatId = chatId,
                                 role = "model",
                                 text = strongLocal,
                                 modeTag = MessageModeTag.OFFLINE,
+                                citations = if (showChromeChip) listOf(freeWebSearch.buildGoogleSearchCitation(prompt)) else emptyList(),
                             )
                             updateSessionPreview(chatId, titleCandidate, strongLocal.take(120), AiChatMode.OFFLINE)
                             _streamingState.value = StreamingState.Idle
@@ -556,6 +561,7 @@ class MainViewModel(
                                     role = "model",
                                     text = fallback,
                                     modeTag = MessageModeTag.OFFLINE,
+                                    citations = listOf(freeWebSearch.buildGoogleSearchCitation(prompt)),
                                 )
                                 updateSessionPreview(chatId, titleCandidate, fallback.take(120), AiChatMode.OFFLINE)
                             }
@@ -676,9 +682,13 @@ class MainViewModel(
             firestoreRepo.addMessage(chatId, role, text, modeTag, citations, attachmentLabel)
                 .onFailure { Log.e(TAG, "Failed to save message to Firestore", it) }
         } else {
+            val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            if (citations.isNotEmpty()) {
+                _localCitations.value = _localCitations.value + (msgId to citations)
+            }
             localDao.insertMessage(
                 LocalMessageEntity(
-                    id = "msg_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                    id = msgId,
                     chatId = chatId,
                     role = role,
                     text = text,

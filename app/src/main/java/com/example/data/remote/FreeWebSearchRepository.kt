@@ -66,15 +66,48 @@ class FreeWebSearchRepository {
         val isDisambiguation: Boolean,
     )
 
+    fun buildGoogleSearchCitation(rawQuery: String): Citation {
+        val encoded = URLEncoder.encode(rawQuery.trim(), "UTF-8")
+        return Citation(
+            title = "Tìm Google trên Chrome",
+            url = "https://www.google.com/search?q=$encoded",
+        )
+    }
+
+    /**
+     * Prevents conversational/generative prompts ("biết viết code không", "làm thơ", "viết văn"...)
+     * from being sent to Wikipedia and returning unrelated articles like "Chữ viết".
+     */
+    fun isConversationalOrCommand(rawQuery: String): Boolean {
+        val norm = TextNormalizer.normalize(rawQuery)
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (norm.isEmpty()) return true
+        val patterns = listOf(
+            "biet viet code", "viet code", "co biet ", "biet lam ", "ban biet ",
+            "co the ", "giup minh viet", "viet cho minh", "viet giup", "lam giup",
+            "viet bai van", "lam tho", "ke chuyen", "dich sang", "dich cau",
+            "ban nghi sao", "ban thay sao", "tam su", "noi chuyen", "choi game",
+            "tao anh", "ve anh", "ve hinh",
+        )
+        if (patterns.any { norm.contains(it) }) return true
+        if ((norm.startsWith("biet ") || norm.startsWith("co ")) &&
+            (norm.endsWith(" khong") || norm.endsWith(" ko") || norm.endsWith(" k"))
+        ) return true
+        return false
+    }
+
     suspend fun searchLive(rawQuery: String): FreeWebSearchResult? = withContext(Dispatchers.IO) {
+        if (isConversationalOrCommand(rawQuery)) return@withContext null
         val coreTopic = extractCoreTopic(rawQuery)
         if (coreTopic.length < 2) return@withContext null
 
         // 1. Vietnamese Wikipedia first
-        queryWikipedia(lang = "vi", topic = coreTopic)?.let { return@withContext it }
+        queryWikipedia(lang = "vi", topic = coreTopic, rawQuery = rawQuery)?.let { return@withContext it }
 
         // 2. English Wikipedia fallback for international/English terms
-        queryWikipedia(lang = "en", topic = coreTopic)
+        queryWikipedia(lang = "en", topic = coreTopic, rawQuery = rawQuery)
     }
 
     /**
@@ -116,14 +149,14 @@ class FreeWebSearchRepository {
         return tokens.joinToString(" ").trim('"', '\'', '“', '”', ':', '-', ' ')
     }
 
-    private fun queryWikipedia(lang: String, topic: String): FreeWebSearchResult? {
+    private fun queryWikipedia(lang: String, topic: String, rawQuery: String): FreeWebSearchResult? {
         return try {
             val normTopic = TextNormalizer.normalize(topic)
 
             // Step 1: Direct exact article lookup (follows redirects automatically)
             val directTitle = topic.replaceFirstChar { it.uppercaseChar() }
             fetchSummary(lang, directTitle)?.takeIf { !it.isDisambiguation && it.extract.isNotBlank() }?.let {
-                return formatConciseResult(lang, it)
+                return formatConciseResult(lang, it, rawQuery)
             }
 
             // Step 2: OpenSearch prefix/accent variant match (e.g., "ma tuý" -> "Ma túy")
@@ -131,24 +164,23 @@ class FreeWebSearchRepository {
             val bestOpen = pickBestTitle(openCandidates, normTopic)
             if (bestOpen != null) {
                 fetchSummary(lang, bestOpen)?.takeIf { !it.isDisambiguation && it.extract.isNotBlank() }?.let {
-                    return formatConciseResult(lang, it)
+                    return formatConciseResult(lang, it, rawQuery)
                 }
             }
 
             // Step 3: Full-text search reranked strictly by title relevance
             val searchCandidates = fetchFullTextTitles(lang, topic)
-            val bestSearch = pickBestTitle(searchCandidates, normTopic) ?: searchCandidates.firstOrNull()
-            if (bestSearch != null) {
-                // Reject completely unrelated hits when no meaningful topic token appears in the title
-                val topicTokens = TextNormalizer.tokenizeMeaningful(topic)
-                val normBest = TextNormalizer.normalize(bestSearch)
-                val hasOverlap = topicTokens.isEmpty() || topicTokens.any { it in normBest }
-                if (!hasOverlap && searchCandidates.none { c -> topicTokens.any { it in TextNormalizer.normalize(c) } }) {
-                    return null
-                }
-                fetchSummary(lang, bestSearch)?.takeIf { it.extract.isNotBlank() }?.let {
-                    return formatConciseResult(lang, it)
-                }
+            val bestSearch = pickBestTitle(searchCandidates, normTopic) ?: return null
+            val topicTokens = TextNormalizer.tokenizeMeaningful(topic)
+            val bestWords = TextNormalizer.wordSet(bestSearch)
+            val normBest = TextNormalizer.normalize(bestSearch)
+            val matchedTokenCount = topicTokens.count { it in bestWords }
+            val minRequired = if (topicTokens.size >= 2) 2 else 1
+            if (topicTokens.isNotEmpty() && !normBest.contains(normTopic) && matchedTokenCount < minRequired) {
+                return null
+            }
+            fetchSummary(lang, bestSearch)?.takeIf { !it.isDisambiguation && it.extract.isNotBlank() }?.let {
+                return formatConciseResult(lang, it, rawQuery)
             }
 
             null
@@ -232,17 +264,20 @@ class FreeWebSearchRepository {
         )
     }
 
-    private fun formatConciseResult(lang: String, summary: WikiSummary): FreeWebSearchResult {
+    private fun formatConciseResult(lang: String, summary: WikiSummary, rawQuery: String): FreeWebSearchResult {
         val concise = trimToConciseSentences(summary.extract, maxSentences = 3, maxChars = 420)
         val md = buildString {
             appendLine("### ${summary.title}")
             append(concise)
         }.trim()
-        val citation = Citation(
-            title = "${summary.title} — Wikipedia (${lang.uppercase()})",
+        val wikiCitation = Citation(
+            title = "${summary.title} — Wikipedia",
             url = summary.pageUrl,
         )
-        return FreeWebSearchResult(markdown = md, citations = listOf(citation))
+        return FreeWebSearchResult(
+            markdown = md,
+            citations = listOf(wikiCitation, buildGoogleSearchCitation(rawQuery)),
+        )
     }
 
     /**
