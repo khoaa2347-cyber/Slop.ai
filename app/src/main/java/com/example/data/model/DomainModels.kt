@@ -32,6 +32,7 @@ enum class MessageModeTag(val badge: String) {
     THINKING("Suy luận sâu"),
     FAST("Nhanh"),
     OFFLINE("Ngoại tuyến"),
+    CUSTOM_DATA("Dữ liệu của bạn"),
     MULTIMODAL("Đa phương tiện"),
     USER("");
 
@@ -43,6 +44,7 @@ enum class MessageModeTag(val badge: String) {
 
 enum class StudySubject(val label: String) {
     TOAN("Toán học"),
+    VAN("Ngữ văn"),
     LY("Vật lý"),
     HOA("Hóa học"),
     SINH("Sinh học"),
@@ -53,6 +55,41 @@ enum class StudySubject(val label: String) {
         fun fromRaw(raw: String?): StudySubject =
             entries.firstOrNull { it.name == raw } ?: KHAC
     }
+}
+
+data class CustomAiProfile(
+    val name: String = "",
+    val style: String = "",
+    val facts: List<String> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = name.isBlank() && style.isBlank() && facts.isEmpty()
+
+    val ruleCount: Int
+        get() = (if (name.isNotBlank()) 1 else 0) +
+            (if (style.isNotBlank()) 1 else 0) +
+            facts.size
+
+    fun mergeWith(incoming: CustomAiProfile): CustomAiProfile {
+        val mergedFacts = (facts + incoming.facts)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        return CustomAiProfile(
+            name = incoming.name.trim().ifBlank { name },
+            style = incoming.style.trim().ifBlank { style },
+            facts = mergedFacts,
+        )
+    }
+
+    fun toPromptContext(): String = buildString {
+        if (name.isNotBlank()) appendLine("- Tên/vai trò AI do người dùng đặt: $name")
+        if (style.isNotBlank()) appendLine("- Phong cách trả lời ưu tiên: $style")
+        if (facts.isNotEmpty()) {
+            appendLine("- Thông tin & quy tắc riêng người dùng đã dạy:")
+            facts.forEach { appendLine("  • $it") }
+        }
+    }.trim()
 }
 
 enum class AppThemeMode(val label: String) {

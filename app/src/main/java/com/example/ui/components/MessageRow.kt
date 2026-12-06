@@ -168,6 +168,7 @@ fun AssistantMessageBlock(
                     MessageModeTag.SEARCH, MessageModeTag.WIKI -> statusColors.onlineBg to statusColors.onlineText
                     MessageModeTag.OFFLINE -> statusColors.offlineBg to statusColors.offlineText
                     MessageModeTag.THINKING -> statusColors.thinkingBg to statusColors.thinkingText
+                    MessageModeTag.CUSTOM_DATA -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
                     else -> MaterialTheme.colorScheme.surfaceContainer to MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Surface(

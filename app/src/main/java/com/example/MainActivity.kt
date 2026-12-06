@@ -247,8 +247,10 @@ private fun MainWorkspaceShell(
     val speakingId by mainVm.ttsHelper.speakingMessageId.collectAsStateWithLifecycle()
 
     val knowledgeEntries by mainVm.filteredKnowledge.collectAsStateWithLifecycle()
+    val userCustomKnowledge by mainVm.userCustomKnowledge.collectAsStateWithLifecycle()
     val knowledgeQuery by mainVm.knowledgeQuery.collectAsStateWithLifecycle()
     val knowledgeSubject by mainVm.knowledgeSubject.collectAsStateWithLifecycle()
+    val knowledgeOnlyCustom by mainVm.knowledgeOnlyCustom.collectAsStateWithLifecycle()
     val quickMathInput by mainVm.quickMathInput.collectAsStateWithLifecycle()
     val quickMathResult by mainVm.quickMathResult.collectAsStateWithLifecycle()
     val studyNotes by mainVm.studyNotes.collectAsStateWithLifecycle()
@@ -476,14 +478,23 @@ private fun MainWorkspaceShell(
                 )
                 AppDestination.KNOWLEDGE -> KnowledgeScreen(
                     entries = knowledgeEntries,
+                    userCustomEntries = userCustomKnowledge,
+                    aiProfile = prefs.customAiProfile,
                     query = knowledgeQuery,
                     selectedSubject = knowledgeSubject,
+                    onlyCustom = knowledgeOnlyCustom,
                     quickMathInput = quickMathInput,
                     quickMathResult = quickMathResult,
                     onQueryChange = mainVm::setKnowledgeQuery,
                     onSubjectChange = mainVm::setKnowledgeSubject,
+                    onOnlyCustomChange = mainVm::setKnowledgeOnlyCustom,
                     onQuickMathInputChange = mainVm::setQuickMathInput,
                     onSolveQuickMath = mainVm::solveQuickMath,
+                    onImportCustomCode = mainVm::importCustomDataCode,
+                    onDeleteCustomEntry = mainVm::deleteUserKnowledgeEntry,
+                    onClearAiProfile = mainVm::clearCustomAiProfile,
+                    onClearAllCustomData = mainVm::clearAllUserCustomData,
+                    onBuildExportJson = mainVm::exportCustomDataJson,
                     onSaveToNotes = { entry ->
                         val body = buildString {
                             appendLine(entry.summary)

@@ -168,6 +168,7 @@ class GeminiAiRepository {
         historyMessages: List<UiChatMessage>,
         userPrompt: String,
         attachment: PendingAttachment?,
+        customContext: String = "",
         onDeltaText: (String) -> Unit,
     ): AiReplyResult {
         val recentHistory = historyMessages.takeLast(14).map { msg ->
@@ -176,7 +177,17 @@ class GeminiAiRepository {
             }
         }
 
-        val outgoingContent = buildOutgoingContent(context, userPrompt, attachment)
+        val enrichedPrompt = if (customContext.isNotBlank()) {
+            buildString {
+                appendLine("[NGỮ CẢNH & DỮ LIỆU RIÊNG DO NGƯỜI DÙNG NẠP — HÃY ƯU TIÊN TUÂN THỦ VÀ THAM CHIẾU TRƯỚC KHI TRẢ LỜI]")
+                appendLine(customContext)
+                appendLine("[HẾT NGỮ CẢNH RIÊNG]")
+                appendLine()
+                append(userPrompt)
+            }
+        } else userPrompt
+
+        val outgoingContent = buildOutgoingContent(context, enrichedPrompt, attachment)
 
         val primary: GenerativeModel
         val primaryTimeout: Long

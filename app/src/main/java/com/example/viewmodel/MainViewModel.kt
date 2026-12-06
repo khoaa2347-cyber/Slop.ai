@@ -255,18 +255,25 @@ class MainViewModel(
     private val _knowledgeSubject = MutableStateFlow<StudySubject?>(null)
     val knowledgeSubject: StateFlow<StudySubject?> = _knowledgeSubject.asStateFlow()
 
+    private val _knowledgeOnlyCustom = MutableStateFlow(false)
+    val knowledgeOnlyCustom: StateFlow<Boolean> = _knowledgeOnlyCustom.asStateFlow()
+
     private val _quickMathInput = MutableStateFlow("")
     val quickMathInput: StateFlow<String> = _quickMathInput.asStateFlow()
 
     private val _quickMathResult = MutableStateFlow<String?>(null)
     val quickMathResult: StateFlow<String?> = _quickMathResult.asStateFlow()
 
+    val userCustomKnowledge: StateFlow<List<KnowledgeEntity>> = offlineTutor.userCustomEntries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val filteredKnowledge: StateFlow<List<KnowledgeEntity>> = combine(
         offlineTutor.allEntries,
         _knowledgeQuery,
         _knowledgeSubject,
-    ) { _, query, subject ->
-        offlineTutor.searchKnowledge(query, subject)
+        _knowledgeOnlyCustom,
+    ) { _, query, subject, onlyCustom ->
+        offlineTutor.searchKnowledge(query, subject, onlyCustom)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
@@ -484,58 +491,58 @@ class MainViewModel(
                 attachmentLabel = attachmentLabel,
             )
 
+            val currentProfile = prefsRepo.getCustomAiProfileSnapshot()
+
             try {
                 if (forceOffline) {
                     _streamingState.value = StreamingState.Thinking(
                         if (attachment != null) "Đang quét ảnh OCR & xử lý cục bộ..." else "Đang xử lý dữ liệu ngoại tuyến..."
                     )
-                    val answer = offlineTutor.answerOffline(
+                    val localRes = offlineTutor.answerOfflineDetailed(
                         context = appContext,
                         userPrompt = prompt,
                         attachment = attachment,
                         history = existingHistory,
+                        profile = currentProfile,
                     )
                     persistMessage(
                         chatId = chatId,
                         role = "model",
-                        text = answer,
-                        modeTag = MessageModeTag.OFFLINE,
+                        text = localRes.text,
+                        modeTag = if (localRes.usedCustomData) MessageModeTag.CUSTOM_DATA else MessageModeTag.OFFLINE,
                     )
-                    updateSessionPreview(chatId, titleCandidate, answer.take(120), AiChatMode.OFFLINE)
+                    updateSessionPreview(chatId, titleCandidate, localRes.text.take(120), AiChatMode.OFFLINE)
                     _streamingState.value = StreamingState.Idle
                 } else if (!isFirebaseReady) {
-                    // Instant zero-setup Wi-Fi mode (no google-services.json needed):
-                    // 1) Image attachments -> on-device ML Kit OCR + Casio solver
-                    // 2) Casual chat / math / strong SGK match -> instant Casio answer
-                    // 3) Everything else -> live Vietnamese/English Wikipedia search with citations!
                     if (attachment != null) {
                         _streamingState.value = StreamingState.Thinking("Đang quét ảnh OCR & phân tích...")
-                        val ocrAnswer = offlineTutor.answerOffline(
+                        val ocrRes = offlineTutor.answerOfflineDetailed(
                             context = appContext,
                             userPrompt = prompt,
                             attachment = attachment,
                             history = existingHistory,
+                            profile = currentProfile,
                         )
                         persistMessage(
                             chatId = chatId,
                             role = "model",
-                            text = ocrAnswer,
-                            modeTag = MessageModeTag.OFFLINE,
+                            text = ocrRes.text,
+                            modeTag = if (ocrRes.usedCustomData) MessageModeTag.CUSTOM_DATA else MessageModeTag.OFFLINE,
                         )
-                        updateSessionPreview(chatId, titleCandidate, ocrAnswer.take(120), AiChatMode.OFFLINE)
+                        updateSessionPreview(chatId, titleCandidate, ocrRes.text.take(120), AiChatMode.OFFLINE)
                         _streamingState.value = StreamingState.Idle
                     } else {
-                        val strongLocal = offlineTutor.tryStrongLocalAnswer(prompt, existingHistory)
+                        val strongLocal = offlineTutor.tryStrongLocalAnswerDetailed(prompt, existingHistory, currentProfile)
                         if (strongLocal != null) {
                             val showChromeChip = freeWebSearch.isConversationalOrCommand(prompt) && prompt.length > 5
                             persistMessage(
                                 chatId = chatId,
                                 role = "model",
-                                text = strongLocal,
-                                modeTag = MessageModeTag.OFFLINE,
+                                text = strongLocal.text,
+                                modeTag = if (strongLocal.usedCustomData) MessageModeTag.CUSTOM_DATA else MessageModeTag.OFFLINE,
                                 citations = if (showChromeChip) listOf(freeWebSearch.buildGoogleSearchCitation(prompt)) else emptyList(),
                             )
-                            updateSessionPreview(chatId, titleCandidate, strongLocal.take(120), AiChatMode.OFFLINE)
+                            updateSessionPreview(chatId, titleCandidate, strongLocal.text.take(120), AiChatMode.OFFLINE)
                             _streamingState.value = StreamingState.Idle
                         } else {
                             _streamingState.value = StreamingState.Thinking("Đang tra cứu trực tuyến qua Wi-Fi...")
@@ -550,20 +557,21 @@ class MainViewModel(
                                 )
                                 updateSessionPreview(chatId, titleCandidate, wikiResult.markdown.take(120), AiChatMode.SEARCH)
                             } else {
-                                val fallback = offlineTutor.answerOffline(
+                                val fallback = offlineTutor.answerOfflineDetailed(
                                     context = appContext,
                                     userPrompt = prompt,
                                     attachment = null,
                                     history = existingHistory,
+                                    profile = currentProfile,
                                 )
                                 persistMessage(
                                     chatId = chatId,
                                     role = "model",
-                                    text = fallback,
-                                    modeTag = MessageModeTag.OFFLINE,
+                                    text = fallback.text,
+                                    modeTag = if (fallback.usedCustomData) MessageModeTag.CUSTOM_DATA else MessageModeTag.OFFLINE,
                                     citations = listOf(freeWebSearch.buildGoogleSearchCitation(prompt)),
                                 )
-                                updateSessionPreview(chatId, titleCandidate, fallback.take(120), AiChatMode.OFFLINE)
+                                updateSessionPreview(chatId, titleCandidate, fallback.text.take(120), AiChatMode.OFFLINE)
                             }
                             _streamingState.value = StreamingState.Idle
                         }
@@ -583,12 +591,14 @@ class MainViewModel(
                     }
                     _streamingState.value = StreamingState.Thinking(thinkingLabel)
 
+                    val customContext = offlineTutor.buildOnlineCustomContext(prompt, currentProfile)
                     val result = geminiRepo.streamChatReply(
                         context = appContext,
                         mode = effectiveMode,
                         historyMessages = existingHistory,
                         userPrompt = prompt,
                         attachment = attachment,
+                        customContext = customContext,
                         onDeltaText = { accumulated ->
                             _streamingState.value = StreamingState.Streaming(accumulated, modeTag)
                         },
@@ -630,17 +640,17 @@ class MainViewModel(
                     else -> null
                 }
                 if (fallbackNote != null) {
-                    val strongLocal = offlineTutor.tryStrongLocalAnswer(prompt, existingHistory)
+                    val strongLocal = offlineTutor.tryStrongLocalAnswerDetailed(prompt, existingHistory, currentProfile)
                     if (strongLocal != null) {
                         val showChromeChip = freeWebSearch.isConversationalOrCommand(prompt) && prompt.length > 5
                         persistMessage(
                             chatId = chatId,
                             role = "model",
-                            text = strongLocal + fallbackNote,
-                            modeTag = MessageModeTag.OFFLINE,
+                            text = strongLocal.text + fallbackNote,
+                            modeTag = if (strongLocal.usedCustomData) MessageModeTag.CUSTOM_DATA else MessageModeTag.OFFLINE,
                             citations = if (showChromeChip) listOf(freeWebSearch.buildGoogleSearchCitation(prompt)) else emptyList(),
                         )
-                        updateSessionPreview(chatId, titleCandidate, strongLocal.take(120), AiChatMode.OFFLINE)
+                        updateSessionPreview(chatId, titleCandidate, strongLocal.text.take(120), AiChatMode.OFFLINE)
                     } else {
                         _streamingState.value = StreamingState.Thinking("Đang tra cứu miễn phí qua Wi-Fi...")
                         val wikiResult = runCatching { freeWebSearch.searchLive(prompt) }.getOrNull()
@@ -654,20 +664,21 @@ class MainViewModel(
                             )
                             updateSessionPreview(chatId, titleCandidate, wikiResult.markdown.take(120), AiChatMode.SEARCH)
                         } else {
-                            val fallback = offlineTutor.answerOffline(
+                            val fallback = offlineTutor.answerOfflineDetailed(
                                 context = appContext,
                                 userPrompt = prompt,
                                 attachment = attachment,
                                 history = existingHistory,
+                                profile = currentProfile,
                             )
                             persistMessage(
                                 chatId = chatId,
                                 role = "model",
-                                text = fallback + fallbackNote,
-                                modeTag = MessageModeTag.OFFLINE,
+                                text = fallback.text + fallbackNote,
+                                modeTag = if (fallback.usedCustomData) MessageModeTag.CUSTOM_DATA else MessageModeTag.OFFLINE,
                                 citations = listOf(freeWebSearch.buildGoogleSearchCitation(prompt)),
                             )
-                            updateSessionPreview(chatId, titleCandidate, fallback.take(120), AiChatMode.OFFLINE)
+                            updateSessionPreview(chatId, titleCandidate, fallback.text.take(120), AiChatMode.OFFLINE)
                         }
                     }
                     _streamingState.value = StreamingState.Idle
@@ -759,6 +770,57 @@ class MainViewModel(
 
     fun setKnowledgeSubject(subject: StudySubject?) {
         _knowledgeSubject.value = subject
+    }
+
+    fun setKnowledgeOnlyCustom(onlyCustom: Boolean) {
+        _knowledgeOnlyCustom.value = onlyCustom
+    }
+
+    fun importCustomDataCode(parsed: com.example.data.local.ParsedCustomData) {
+        if (!parsed.isValid) return
+        viewModelScope.launch {
+            if (parsed.entries.isNotEmpty()) {
+                offlineTutor.saveUserEntries(parsed.entries)
+            }
+            if (parsed.aiProfile != null && !parsed.aiProfile.isEmpty) {
+                prefsRepo.mergeCustomAiProfile(parsed.aiProfile)
+            }
+            val parts = buildList {
+                if (parsed.entries.isNotEmpty()) add("${parsed.entries.size} mục kiến thức")
+                val ruleCount = parsed.aiProfile?.ruleCount ?: 0
+                if (ruleCount > 0) add("$ruleCount thông tin/quy tắc AI")
+            }
+            _snackbarMessage.value = "✓ Đã nạp ${parts.joinToString(" + ")} vào AI!"
+        }
+    }
+
+    fun deleteUserKnowledgeEntry(id: String) {
+        viewModelScope.launch {
+            offlineTutor.deleteUserEntry(id)
+            _snackbarMessage.value = "Đã xóa mục kiến thức tự thêm."
+        }
+    }
+
+    fun clearCustomAiProfile() {
+        viewModelScope.launch {
+            prefsRepo.clearCustomAiProfile()
+            _snackbarMessage.value = "Đã xóa hồ sơ & quy tắc AI tự nạp."
+        }
+    }
+
+    fun clearAllUserCustomData() {
+        viewModelScope.launch {
+            offlineTutor.deleteAllUserEntries()
+            prefsRepo.clearCustomAiProfile()
+            _knowledgeOnlyCustom.value = false
+            _snackbarMessage.value = "Đã xóa toàn bộ dữ liệu tự nạp (giữ nguyên kho gốc)."
+        }
+    }
+
+    suspend fun exportCustomDataJson(): String {
+        val profile = prefsRepo.getCustomAiProfileSnapshot()
+        val entries = offlineTutor.getUserEntriesSnapshot()
+        return com.example.data.local.CustomDataCodeParser.exportToJson(profile, entries)
     }
 
     fun setQuickMathInput(input: String) {
