@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,11 +17,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -32,10 +42,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.UserPreferences
+import com.example.core.clearUserAppCheckToken
+import com.example.core.getActiveAppCheckModeLabel
+import com.example.core.getSavedUserAppCheckToken
+import com.example.core.hasConfiguredAppCheckDebugToken
+import com.example.core.saveUserAppCheckToken
 import com.example.data.model.AppThemeMode
 import com.example.data.model.OfflineSwitchPolicy
 import com.example.data.remote.isFirebaseConfigured
 import com.example.ui.components.FirebaseSetupGuideSheet
+import com.example.ui.theme.FormulaMono
+import com.example.ui.theme.LocalStatusColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,8 +66,26 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val statusColors = LocalStatusColors.current
     val firebaseReady = remember(context) { isFirebaseConfigured(context) }
     var showFirebaseGuide by remember { mutableStateOf(false) }
+
+    var savedUserToken by remember(context) { mutableStateOf(getSavedUserAppCheckToken(context)) }
+    var tokenInput by remember(context) { mutableStateOf(savedUserToken) }
+    var hasDebugToken by remember(context) { mutableStateOf(hasConfiguredAppCheckDebugToken(context)) }
+    var appCheckStatusLabel by remember(context) { mutableStateOf(getActiveAppCheckModeLabel(context)) }
+
+    fun relaunchApp() {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            context.startActivity(launchIntent)
+            (context as? Activity)?.finishAffinity()
+            Handler(Looper.getMainLooper()).postDelayed({
+                Process.killProcess(Process.myPid())
+            }, 250L)
+        }
+    }
 
     if (showFirebaseGuide) {
         FirebaseSetupGuideSheet(
@@ -67,6 +102,7 @@ fun SettingsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -203,7 +239,7 @@ fun SettingsSheet(
                             text = if (firebaseReady)
                                 "Sẵn sàng đăng nhập Google & Gemini Search trực tuyến."
                             else
-                                "Chỉ đang bật chế độ Ngoại tuyến. Xem cách kích hoạt Online.",
+                                "Đang dùng Wikipedia Wi-Fi & chế độ Ngoại tuyến.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -213,6 +249,107 @@ fun SettingsSheet(
                         modifier = Modifier.testTag("settings_firebase_guide_button"),
                     ) {
                         Text("Hướng dẫn")
+                    }
+                }
+            }
+
+            // App Check Debug Token input for sideloaded debug APKs on real devices
+            if (firebaseReady) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Mã App Check (mở khoá Gemini trên APK)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = appCheckStatusLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (hasDebugToken) statusColors.onlineText else statusColors.offlineText,
+                        )
+                        Text(
+                            text = "Nếu gặp lỗi \"App Check token is invalid\", hãy dán mã FIREBASE_APPCHECK_DEBUG_TOKEN (copy từ AI Studio → Settings → Secrets) vào đây:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = tokenInput,
+                            onValueChange = { tokenInput = it },
+                            placeholder = { Text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FormulaMono),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_appcheck_token_input"),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (saveUserAppCheckToken(context, tokenInput)) {
+                                        savedUserToken = tokenInput.trim()
+                                        hasDebugToken = true
+                                        appCheckStatusLabel = getActiveAppCheckModeLabel(context)
+                                        Toast.makeText(
+                                            context,
+                                            "Đã lưu mã App Check. Đang khởi động lại...",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        relaunchApp()
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "Mã token chưa hợp lệ (quá ngắn).",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                enabled = tokenInput.trim().length >= 16,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_save_appcheck_button"),
+                            ) {
+                                Text("Lưu & khởi động lại")
+                            }
+                            if (savedUserToken.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        clearUserAppCheckToken(context)
+                                        savedUserToken = ""
+                                        tokenInput = ""
+                                        hasDebugToken = hasConfiguredAppCheckDebugToken(context)
+                                        appCheckStatusLabel = getActiveAppCheckModeLabel(context)
+                                        Toast.makeText(
+                                            context,
+                                            "Đã xoá mã App Check. Đang khởi động lại...",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        relaunchApp()
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("settings_clear_appcheck_button"),
+                                ) {
+                                    Text("Xoá")
+                                }
+                            }
+                        }
                     }
                 }
             }

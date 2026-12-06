@@ -87,6 +87,27 @@ jobs:
             echo "::warning::app/google-services.json is missing. APK will still build and run in Offline Mode; add GOOGLE_SERVICES_JSON secret for online AI & Google Sign-In."
           fi
 
+      - name: Prepare App Check debug token (optional)
+        env:
+          FIREBASE_APPCHECK_DEBUG_TOKEN: ${{ secrets.FIREBASE_APPCHECK_DEBUG_TOKEN }}
+        run: |
+          if [ -n "$FIREBASE_APPCHECK_DEBUG_TOKEN" ]; then
+            echo "Injecting FIREBASE_APPCHECK_DEBUG_TOKEN secret into temporary build resource"
+            python3 - <<'PY'
+          import os, xml.sax.saxutils as saxutils
+          token = os.environ.get("FIREBASE_APPCHECK_DEBUG_TOKEN", "").strip()
+          if token:
+              escaped = saxutils.escape(token)
+              out = "app/src/main/res/values/ci_appcheck_debug.xml"
+              with open(out, "w", encoding="utf-8") as f:
+                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n')
+                  f.write(f'    <string name="ci_appcheck_debug_token" translatable="false">{escaped}</string>\n')
+                  f.write('</resources>\n')
+          PY
+          else
+            echo "No FIREBASE_APPCHECK_DEBUG_TOKEN secret set; user can still paste it inside Settings -> App Check."
+          fi
+
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon --console=plain -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 

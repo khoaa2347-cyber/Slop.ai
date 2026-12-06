@@ -622,9 +622,54 @@ class MainViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI generation failed", e)
-                _streamingState.value = StreamingState.Error(
-                    e.localizedMessage ?: "Không thể kết nối Gemini AI. Kiểm tra mạng hoặc thử chế độ Ngoại tuyến."
-                )
+                if (com.example.core.isAppCheckTokenError(e)) {
+                    val appCheckNote = "\n\n---\n_🔐 Gemini AI tạm bị chặn do thiếu mã **App Check** trên bản APK tự cài. Mở **Menu (☰) → Cài đặt → Mã App Check** rồi dán `FIREBASE_APPCHECK_DEBUG_TOKEN` (lấy trong AI Studio → Settings → Secrets) để bật Gemini + Tạo ảnh ngay._"
+                    val strongLocal = offlineTutor.tryStrongLocalAnswer(prompt, existingHistory)
+                    if (strongLocal != null) {
+                        val showChromeChip = freeWebSearch.isConversationalOrCommand(prompt) && prompt.length > 5
+                        persistMessage(
+                            chatId = chatId,
+                            role = "model",
+                            text = strongLocal + appCheckNote,
+                            modeTag = MessageModeTag.OFFLINE,
+                            citations = if (showChromeChip) listOf(freeWebSearch.buildGoogleSearchCitation(prompt)) else emptyList(),
+                        )
+                        updateSessionPreview(chatId, titleCandidate, strongLocal.take(120), AiChatMode.OFFLINE)
+                    } else {
+                        _streamingState.value = StreamingState.Thinking("Gemini cần mã App Check · Đang tra cứu tạm qua Wi-Fi...")
+                        val wikiResult = runCatching { freeWebSearch.searchLive(prompt) }.getOrNull()
+                        if (wikiResult != null) {
+                            persistMessage(
+                                chatId = chatId,
+                                role = "model",
+                                text = wikiResult.markdown + appCheckNote,
+                                modeTag = MessageModeTag.WIKI,
+                                citations = wikiResult.citations,
+                            )
+                            updateSessionPreview(chatId, titleCandidate, wikiResult.markdown.take(120), AiChatMode.SEARCH)
+                        } else {
+                            val fallback = offlineTutor.answerOffline(
+                                context = appContext,
+                                userPrompt = prompt,
+                                attachment = attachment,
+                                history = existingHistory,
+                            )
+                            persistMessage(
+                                chatId = chatId,
+                                role = "model",
+                                text = fallback + appCheckNote,
+                                modeTag = MessageModeTag.OFFLINE,
+                                citations = listOf(freeWebSearch.buildGoogleSearchCitation(prompt)),
+                            )
+                            updateSessionPreview(chatId, titleCandidate, fallback.take(120), AiChatMode.OFFLINE)
+                        }
+                    }
+                    _streamingState.value = StreamingState.Idle
+                } else {
+                    _streamingState.value = StreamingState.Error(
+                        e.localizedMessage ?: "Không thể kết nối Gemini AI. Kiểm tra mạng hoặc thử chế độ Ngoại tuyến."
+                    )
+                }
             }
         }
     }

@@ -125,7 +125,8 @@ fun FirebaseSetupGuideSheet(
                     "Trong trình xem file của AI Studio, mở app/google-services.json và sao chép toàn bộ nội dung.",
                     "Vào repo GitHub → Settings → Secrets and variables → Actions → New repository secret.",
                     "Tạo secret tên GOOGLE_SERVICES_JSON và dán nội dung vừa sao chép vào.",
-                    "(Tuỳ chọn cho Đăng nhập Google) Thêm secret DEBUG_KEYSTORE_BASE64 từ file debug.keystore.base64 hoặc dán mã SHA-1 trong log GitHub Actions vào Firebase Console.",
+                    "Để mở khoá Gemini & Tạo ảnh không bị lỗi App Check: sao chép FIREBASE_APPCHECK_DEBUG_TOKEN trong AI Studio → Settings → Secrets rồi tạo secret cùng tên trên GitHub (hoặc dán thẳng vào Cài đặt → Mã App Check ngay trong app).",
+                    "(Tuỳ chọn cho Đăng nhập Google) Thêm secret DEBUG_KEYSTORE_BASE64 từ file debug.keystore.base64.",
                     "Chạy lại workflow Build Android APK rồi tải file GiaSuAI-debug.apk mới ở mục Releases.",
                 ),
             )
@@ -141,6 +142,11 @@ fun FirebaseSetupGuideSheet(
                     label = "Secret Firebase",
                     value = "GOOGLE_SERVICES_JSON",
                     onCopy = { copyText("GOOGLE_SERVICES_JSON", "GOOGLE_SERVICES_JSON") },
+                )
+                CopyableValueRow(
+                    label = "Secret App Check (Gemini AI)",
+                    value = "FIREBASE_APPCHECK_DEBUG_TOKEN",
+                    onCopy = { copyText("FIREBASE_APPCHECK_DEBUG_TOKEN", "FIREBASE_APPCHECK_DEBUG_TOKEN") },
                 )
                 CopyableValueRow(
                     label = "Secret Keystore",
