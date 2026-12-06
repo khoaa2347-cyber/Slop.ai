@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
+import com.example.core.isBillingOrFreeTierError
 import com.example.data.model.AiChatMode
 import com.example.data.model.AttachmentKind
 import com.example.data.model.Citation
@@ -209,8 +210,8 @@ class GeminiAiRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary model hit transient error; falling back to flash-lite", e)
+            if (!isTransientFailure(e) && !isBillingOrFreeTierError(e)) throw e
+            Log.w(TAG, "Primary model failed (${e.message}); trying flash-lite fallback", e)
         }
 
         val fallback = withTimeout(FALLBACK_TIMEOUT_MS) {

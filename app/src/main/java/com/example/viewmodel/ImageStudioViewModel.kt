@@ -90,10 +90,12 @@ class ImageStudioViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Image generation failed", e)
-                val friendlyError = if (com.example.core.isAppCheckTokenError(e)) {
-                    "Bản APK tự cài bị chặn xác thực App Check. Hãy mở Menu (☰) → Cài đặt → Mã App Check và dán mã FIREBASE_APPCHECK_DEBUG_TOKEN (sao chép từ AI Studio → Settings → Secrets), rồi nhấn Lưu & khởi động lại."
-                } else {
-                    e.localizedMessage ?: "Tạo ảnh thất bại. Vui lòng thử lại."
+                val friendlyError = when {
+                    com.example.core.isAppCheckTokenError(e) ->
+                        "Bản APK tự cài bị chặn xác thực App Check. Hãy mở Menu (☰) → Cài đặt → Mã App Check và dán mã FIREBASE_APPCHECK_DEBUG_TOKEN, rồi nhấn Lưu & khởi động lại."
+                    com.example.core.isBillingOrFreeTierError(e) ->
+                        "Dự án Firebase hiện không hỗ trợ gói miễn phí cho Gemini API. Để tạo ảnh AI, bạn cần bật thanh toán (Billing / Blaze) tại aistudio.google.com/billing."
+                    else -> e.localizedMessage ?: "Tạo ảnh thất bại. Vui lòng thử lại."
                 }
                 _uiState.value = ImageGenUiState.Error(friendlyError)
             }

@@ -241,3 +241,23 @@ fun isAppCheckTokenError(throwable: Throwable?): Boolean {
     }
     return false
 }
+
+fun isBillingOrFreeTierError(throwable: Throwable?): Boolean {
+    var current = throwable
+    var depth = 0
+    while (current != null && depth < 6) {
+        val msg = current.message?.lowercase().orEmpty()
+        if (
+            msg.contains("free tier is not available") ||
+            msg.contains("set up billing") ||
+            msg.contains("upgrade to the paid tier") ||
+            msg.contains("aistudio.google.com/billing") ||
+            msg.contains("billing account")
+        ) {
+            return true
+        }
+        current = current.cause
+        depth++
+    }
+    return false
+}

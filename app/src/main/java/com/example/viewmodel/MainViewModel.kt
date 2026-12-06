@@ -622,27 +622,33 @@ class MainViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI generation failed", e)
-                if (com.example.core.isAppCheckTokenError(e)) {
-                    val appCheckNote = "\n\n---\n_🔐 Gemini AI tạm bị chặn do thiếu mã **App Check** trên bản APK tự cài. Mở **Menu (☰) → Cài đặt → Mã App Check** rồi dán `FIREBASE_APPCHECK_DEBUG_TOKEN` (lấy trong AI Studio → Settings → Secrets) để bật Gemini + Tạo ảnh ngay._"
+                val fallbackNote = when {
+                    com.example.core.isAppCheckTokenError(e) ->
+                        "\n\n---\n_🔐 Gemini AI tạm bị chặn do thiếu mã **App Check** trên bản APK tự cài. Mở **Menu (☰) → Cài đặt → Mã App Check** rồi dán `FIREBASE_APPCHECK_DEBUG_TOKEN` để bật Gemini + Tạo ảnh ngay._"
+                    com.example.core.isBillingOrFreeTierError(e) ->
+                        "\n\n---\n_💳 Dự án Firebase hiện **không khả dụng gói miễn phí Gemini API** (Google yêu cầu bật Billing tại `aistudio.google.com/billing`). App đã tự chuyển sang trả lời miễn phí bằng **Wikipedia Wi-Fi / Gia sư Offline**._"
+                    else -> null
+                }
+                if (fallbackNote != null) {
                     val strongLocal = offlineTutor.tryStrongLocalAnswer(prompt, existingHistory)
                     if (strongLocal != null) {
                         val showChromeChip = freeWebSearch.isConversationalOrCommand(prompt) && prompt.length > 5
                         persistMessage(
                             chatId = chatId,
                             role = "model",
-                            text = strongLocal + appCheckNote,
+                            text = strongLocal + fallbackNote,
                             modeTag = MessageModeTag.OFFLINE,
                             citations = if (showChromeChip) listOf(freeWebSearch.buildGoogleSearchCitation(prompt)) else emptyList(),
                         )
                         updateSessionPreview(chatId, titleCandidate, strongLocal.take(120), AiChatMode.OFFLINE)
                     } else {
-                        _streamingState.value = StreamingState.Thinking("Gemini cần mã App Check · Đang tra cứu tạm qua Wi-Fi...")
+                        _streamingState.value = StreamingState.Thinking("Đang tra cứu miễn phí qua Wi-Fi...")
                         val wikiResult = runCatching { freeWebSearch.searchLive(prompt) }.getOrNull()
                         if (wikiResult != null) {
                             persistMessage(
                                 chatId = chatId,
                                 role = "model",
-                                text = wikiResult.markdown + appCheckNote,
+                                text = wikiResult.markdown + fallbackNote,
                                 modeTag = MessageModeTag.WIKI,
                                 citations = wikiResult.citations,
                             )
@@ -657,7 +663,7 @@ class MainViewModel(
                             persistMessage(
                                 chatId = chatId,
                                 role = "model",
-                                text = fallback + appCheckNote,
+                                text = fallback + fallbackNote,
                                 modeTag = MessageModeTag.OFFLINE,
                                 citations = listOf(freeWebSearch.buildGoogleSearchCitation(prompt)),
                             )
