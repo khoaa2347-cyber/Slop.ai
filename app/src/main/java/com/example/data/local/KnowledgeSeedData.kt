@@ -443,5 +443,5 @@ object KnowledgeSeedData {
             example = "Khi hồi hộp trong phòng thi, hít thở 4-7-8 khoảng 1 phút sẽ làm chậm nhịp tim và giúp bình tĩnh đọc đề chính xác hơn.",
             extraKeywords = "ngu ngon cang thang stress truoc ky thi tho 4 7 8 suc khoe tam ly"
         ),
-    )
+    ) + KnowledgeSeedExtras.buildExtraEntries()
 }

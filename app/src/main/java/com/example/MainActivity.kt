@@ -122,7 +122,9 @@ private fun AppRoot() {
     var currentUser by remember {
         mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null)
     }
-    var guestOfflineMode by remember { mutableStateOf(false) }
+    // Zero-setup launch: open Chat workspace immediately without blocking on login screen.
+    // Google Sign-In remains optional from the navigation drawer for Firestore cloud sync.
+    var showAuthScreen by remember { mutableStateOf(false) }
 
     DisposableEffect(firebaseReady) {
         if (!firebaseReady) {
@@ -131,7 +133,7 @@ private fun AppRoot() {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
             if (auth.currentUser != null) {
-                guestOfflineMode = false
+                showAuthScreen = false
             }
         }
         Firebase.auth.addAuthStateListener(listener)
@@ -145,7 +147,7 @@ private fun AppRoot() {
                 context = context,
                 credentialManager = credentialManager,
                 onAuthSuccess = { currentUser = Firebase.auth.currentUser },
-                onUnauthenticated = { /* Stay on AuthScreen with visible Sign in with Google button */ },
+                onUnauthenticated = { /* Stay smoothly in instant workspace */ },
                 scope = scope,
             )
         }
@@ -174,7 +176,7 @@ private fun AppRoot() {
                             credentialManager = credentialManager,
                             scope = scope,
                             onSignOutComplete = {
-                                guestOfflineMode = false
+                                showAuthScreen = false
                                 currentUser = null
                             },
                         )
@@ -182,14 +184,24 @@ private fun AppRoot() {
                 )
             }
         }
-        guestOfflineMode -> {
-            key("offline_guest") {
+        showAuthScreen -> {
+            BackHandler { showAuthScreen = false }
+            AuthScreen(
+                onAuthSuccess = {
+                    currentUser = if (firebaseReady) Firebase.auth.currentUser else null
+                    showAuthScreen = false
+                },
+                onContinueOffline = { showAuthScreen = false },
+            )
+        }
+        else -> {
+            key("instant_local_workspace") {
                 val mainVm: MainViewModel = viewModel(
-                    key = "offline_guest",
+                    key = "instant_local_workspace",
                     factory = MainViewModel.provideFactory(context, userId = null),
                 )
                 val imageVm: ImageStudioViewModel = viewModel(
-                    key = "img_guest",
+                    key = "img_instant",
                     factory = ImageStudioViewModel.provideFactory(context),
                 )
                 MainWorkspaceShell(
@@ -197,17 +209,9 @@ private fun AppRoot() {
                     imageVm = imageVm,
                     userDisplayName = null,
                     userEmail = null,
-                    onAuthAction = { guestOfflineMode = false },
+                    onAuthAction = { showAuthScreen = true },
                 )
             }
-        }
-        else -> {
-            AuthScreen(
-                onAuthSuccess = {
-                    currentUser = if (firebaseReady) Firebase.auth.currentUser else null
-                },
-                onContinueOffline = { guestOfflineMode = true },
-            )
         }
     }
 }

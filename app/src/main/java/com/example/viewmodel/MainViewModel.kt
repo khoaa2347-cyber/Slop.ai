@@ -28,6 +28,7 @@ import com.example.data.model.UiChatMessage
 import com.example.data.model.UiChatSession
 import com.example.data.model.UiStudyNote
 import com.example.data.remote.FirestoreRepository
+import com.example.data.remote.FreeWebSearchRepository
 import com.example.data.remote.GeminiAiRepository
 import com.example.data.remote.isFirebaseConfigured
 import com.example.offline.MathSolverEngine
@@ -77,6 +78,8 @@ class MainViewModel(
     val ttsHelper: TtsHelper,
 ) : ViewModel() {
 
+    private val freeWebSearch = FreeWebSearchRepository()
+
     val isFirebaseReady: Boolean = isFirebaseConfigured(appContext)
     val isSignedIn: Boolean = isFirebaseReady && !currentUserId.isNullOrBlank() && firestoreRepo != null
 
@@ -86,7 +89,10 @@ class MainViewModel(
     private val _selectedChatId = MutableStateFlow<String?>(null)
     val selectedChatId: StateFlow<String?> = _selectedChatId.asStateFlow()
 
-    private val _selectedAiMode = MutableStateFlow(if (isSignedIn) AiChatMode.SEARCH else AiChatMode.OFFLINE)
+    // Zero-setup default: start directly in Online Search mode whenever Wi-Fi/internet is available
+    private val _selectedAiMode = MutableStateFlow(
+        if (networkMonitor.isCurrentlyConnected()) AiChatMode.SEARCH else AiChatMode.OFFLINE
+    )
     val selectedAiMode: StateFlow<AiChatMode> = _selectedAiMode.asStateFlow()
 
     private val _pendingAttachment = MutableStateFlow<PendingAttachment?>(null)
@@ -139,7 +145,6 @@ class MainViewModel(
         _selectedAiMode,
     ) { connected, prefs, mode ->
         when {
-            !isFirebaseReady -> true
             prefs.manualOfflineEnabled -> true
             mode == AiChatMode.OFFLINE -> true
             !connected && prefs.offlinePolicy == OfflineSwitchPolicy.AUTO -> true
@@ -148,7 +153,7 @@ class MainViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = !isFirebaseReady || !networkMonitor.isCurrentlyConnected(),
+        initialValue = !networkMonitor.isCurrentlyConnected(),
     )
 
     // --- Chats Stream (Firestore when signed in, Room when guest/offline) ---
@@ -337,11 +342,6 @@ class MainViewModel(
     }
 
     fun setAiMode(mode: AiChatMode) {
-        if (mode != AiChatMode.OFFLINE && !isFirebaseReady) {
-            _selectedAiMode.value = AiChatMode.OFFLINE
-            _snackbarMessage.value = "Chế độ ${mode.shortLabel} cần tệp google-services.json. Hãy xuất APK trực tiếp từ AI Studio hoặc thêm secret GOOGLE_SERVICES_JSON trên GitHub."
-            return
-        }
         _selectedAiMode.value = mode
         viewModelScope.launch {
             if (mode == AiChatMode.OFFLINE) {
@@ -355,10 +355,6 @@ class MainViewModel(
     fun toggleManualOffline() {
         viewModelScope.launch {
             val next = !isEffectiveOffline.value
-            if (!next && !isFirebaseReady) {
-                _snackbarMessage.value = "Bản APK này chưa kèm google-services.json nên chỉ hỗ trợ chế độ Ngoại tuyến. Hãy xuất APK trực tiếp từ AI Studio hoặc thêm secret GOOGLE_SERVICES_JSON trên GitHub."
-                return@launch
-            }
             if (!next && !isNetworkConnected.value) {
                 _snackbarMessage.value = "Thiết bị hiện không có internet."
                 return@launch
@@ -442,7 +438,7 @@ class MainViewModel(
         }
 
         _pendingAttachment.value = null
-        executeSend(prompt, attachment, forceOffline = useOffline || !connected || !isFirebaseReady)
+        executeSend(prompt, attachment, forceOffline = useOffline || !connected)
     }
 
     fun askFromKnowledge(entry: KnowledgeEntity) {
@@ -504,6 +500,68 @@ class MainViewModel(
                     )
                     updateSessionPreview(chatId, titleCandidate, answer.take(120), AiChatMode.OFFLINE)
                     _streamingState.value = StreamingState.Idle
+                } else if (!isFirebaseReady) {
+                    // Instant zero-setup Wi-Fi mode (no google-services.json needed):
+                    // 1) Image attachments -> on-device ML Kit OCR + Casio solver
+                    // 2) Casual chat / math / strong SGK match -> instant Casio answer
+                    // 3) Everything else -> live Vietnamese/English Wikipedia search with citations!
+                    if (attachment != null) {
+                        _streamingState.value = StreamingState.Thinking("Đang quét ảnh OCR & phân tích...")
+                        val ocrAnswer = offlineTutor.answerOffline(
+                            context = appContext,
+                            userPrompt = prompt,
+                            attachment = attachment,
+                            history = existingHistory,
+                        )
+                        persistMessage(
+                            chatId = chatId,
+                            role = "model",
+                            text = ocrAnswer,
+                            modeTag = MessageModeTag.OFFLINE,
+                        )
+                        updateSessionPreview(chatId, titleCandidate, ocrAnswer.take(120), AiChatMode.OFFLINE)
+                        _streamingState.value = StreamingState.Idle
+                    } else {
+                        val strongLocal = offlineTutor.tryStrongLocalAnswer(prompt, existingHistory)
+                        if (strongLocal != null) {
+                            persistMessage(
+                                chatId = chatId,
+                                role = "model",
+                                text = strongLocal,
+                                modeTag = MessageModeTag.OFFLINE,
+                            )
+                            updateSessionPreview(chatId, titleCandidate, strongLocal.take(120), AiChatMode.OFFLINE)
+                            _streamingState.value = StreamingState.Idle
+                        } else {
+                            _streamingState.value = StreamingState.Thinking("Đang tra cứu trực tuyến qua Wi-Fi...")
+                            val wikiResult = freeWebSearch.searchLive(prompt)
+                            if (wikiResult != null) {
+                                persistMessage(
+                                    chatId = chatId,
+                                    role = "model",
+                                    text = wikiResult.markdown,
+                                    modeTag = MessageModeTag.WIKI,
+                                    citations = wikiResult.citations,
+                                )
+                                updateSessionPreview(chatId, titleCandidate, wikiResult.markdown.take(120), AiChatMode.SEARCH)
+                            } else {
+                                val fallback = offlineTutor.answerOffline(
+                                    context = appContext,
+                                    userPrompt = prompt,
+                                    attachment = null,
+                                    history = existingHistory,
+                                )
+                                persistMessage(
+                                    chatId = chatId,
+                                    role = "model",
+                                    text = fallback,
+                                    modeTag = MessageModeTag.OFFLINE,
+                                )
+                                updateSessionPreview(chatId, titleCandidate, fallback.take(120), AiChatMode.OFFLINE)
+                            }
+                            _streamingState.value = StreamingState.Idle
+                        }
+                    }
                 } else {
                     val modeTag = when {
                         attachment != null -> MessageModeTag.MULTIMODAL

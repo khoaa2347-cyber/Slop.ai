@@ -27,9 +27,76 @@ class OfflineTutorEngine(
     )
 
     suspend fun ensureSeeded() {
-        if (knowledgeDao.count() == 0) {
-            knowledgeDao.insertAll(KnowledgeSeedData.buildEntries())
+        val seed = KnowledgeSeedData.buildEntries()
+        if (knowledgeDao.count() < seed.size) {
+            knowledgeDao.insertAll(seed)
         }
+    }
+
+    /**
+     * Returns an instant local answer ONLY when the prompt is clearly:
+     * 1. Casual Vietnamese greeting / thanks / goodbye / self-intro
+     * 2. Contextual follow-up ("cho ví dụ", "giải thích kỹ hơn")
+     * 3. A solvable math expression / equation / derivative / conversion
+     * 4. A very strong match (score >= 18) in the built-in curriculum database
+     *
+     * Used when running Wi-Fi live search without Firebase so general questions go straight to Wikipedia.
+     */
+    suspend fun tryStrongLocalAnswer(
+        userPrompt: String,
+        history: List<UiChatMessage> = emptyList(),
+    ): String? {
+        ensureSeeded()
+        val raw = userPrompt.trim()
+        if (raw.isBlank()) return null
+        val norm = TextNormalizer.normalize(raw)
+
+        tryConversationalReply(norm, raw)?.let { return it }
+
+        if (isFollowUpRequest(norm)) {
+            val contextEntry = lastMatchedEntry ?: inferEntryFromHistory(history)
+            if (contextEntry != null) return buildFollowUpReply(norm, contextEntry)
+        }
+
+        MathSolverEngine.trySolve(raw)?.let { mathSolution ->
+            return buildString {
+                appendLine("Chào bạn, mình cùng giải bài này từng bước nhé!")
+                appendLine()
+                appendLine(mathSolution)
+                appendLine()
+                appendLine("_Nếu có bước nào chưa rõ hoặc muốn đổi số làm thêm bài tương tự, bạn cứ nhắn nhé!_")
+            }.trim()
+        }
+
+        val top = matchKnowledgeStrictly(raw).firstOrNull { it.score >= 18 } ?: return null
+        lastMatchedEntry = top.entry
+        val e = top.entry
+        val subj = StudySubject.fromRaw(e.subject).label
+        return buildString {
+            appendLine("Mình tìm thấy đúng chuyên đề **$subj** (*${e.level}*) cho bạn nè:")
+            appendLine()
+            appendLine("### ${e.title}")
+            appendLine("**1. Ý chính:** ${e.summary}")
+            if (e.formula.isNotBlank()) {
+                appendLine()
+                appendLine("**2. Công thức chuẩn:**")
+                appendLine("```math")
+                appendLine(e.formula)
+                appendLine("```")
+            }
+            appendLine()
+            appendLine("**${if (e.formula.isNotBlank()) "3" else "2"}. Giải thích dễ hiểu:**")
+            appendLine(e.explanation)
+            if (e.example.isNotBlank()) {
+                appendLine()
+                appendLine("**${if (e.formula.isNotBlank()) "4" else "3"}. Ví dụ minh họa:**")
+                e.example.lines().filter { it.isNotBlank() }.forEach { line ->
+                    appendLine("- ${line.trim()}")
+                }
+            }
+            appendLine()
+            appendLine("_Bạn có thể nhắn **\"cho ví dụ\"** hoặc hỏi thêm khái niệm khác — có Wi-Fi mình cũng tra cứu trực tuyến luôn được nha!_")
+        }.trim()
     }
 
     /**

@@ -165,7 +165,7 @@ fun AssistantMessageBlock(
             )
             if (modeTag.badge.isNotBlank()) {
                 val (badgeBg, badgeFg) = when (modeTag) {
-                    MessageModeTag.SEARCH -> statusColors.onlineBg to statusColors.onlineText
+                    MessageModeTag.SEARCH, MessageModeTag.WIKI -> statusColors.onlineBg to statusColors.onlineText
                     MessageModeTag.OFFLINE -> statusColors.offlineBg to statusColors.offlineText
                     MessageModeTag.THINKING -> statusColors.thinkingBg to statusColors.thinkingText
                     else -> MaterialTheme.colorScheme.surfaceContainer to MaterialTheme.colorScheme.onSurfaceVariant

@@ -28,6 +28,7 @@ enum class AiChatMode(val label: String, val shortLabel: String, val description
 
 enum class MessageModeTag(val badge: String) {
     SEARCH("Google Search"),
+    WIKI("Wikipedia · Wi-Fi"),
     THINKING("Suy luận sâu"),
     FAST("Nhanh"),
     OFFLINE("Ngoại tuyến"),
